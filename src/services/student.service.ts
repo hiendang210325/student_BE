@@ -1,7 +1,10 @@
 import mongoose from 'mongoose';
 import { Student, IStudentDocument } from '../models/student.model.js';
+import { User } from '../models/user.model.js';
+import { RefreshToken } from '../models/refreshToken.model.js';
 import { AppError } from '../utils/apiError.js';
 import { PaginatedData } from '../utils/apiResponse.js';
+import { APP_ROLES, ACCOUNT_STATUS } from '../config/constants.js';
 
 export interface StudentQueryParams {
   page?: number;
@@ -100,16 +103,20 @@ export class StudentService {
   }
 
   /**
-   * Tạo mới học sinh với cơ chế tự động sinh mã học sinh nếu chưa cung cấp
+   * Tạo mới học sinh với cơ chế tự động sinh mã học sinh và tự động cấp tài khoản đăng nhập (role: 'user')
    */
   static async createStudent(data: any): Promise<IStudentDocument> {
     let code = data.studentCode ? data.studentCode.trim().toUpperCase() : '';
 
     if (!code) {
       // Tự động sinh mã học sinh mới dạng HSxxxx
-      const lastStudent = await Student.findOne().sort({ createdAt: -1 });
-      const nextNum = lastStudent ? Math.floor(Math.random() * 8000) + 1000 : 1;
-      code = `HS${String(nextNum).padStart(4, '0')}`;
+      const count = await Student.countDocuments();
+      let candidateNum = count + 1;
+      code = `HS${String(candidateNum).padStart(4, '0')}`;
+      while (await Student.exists({ studentCode: code })) {
+        candidateNum += 1;
+        code = `HS${String(candidateNum).padStart(4, '0')}`;
+      }
     }
 
     const existing = await Student.findOne({ studentCode: code });
@@ -123,14 +130,42 @@ export class StudentService {
       isDeleted: false,
     });
 
+    // Tự động khởi tạo tài khoản đăng nhập User (role: 'user') cho học sinh nếu chưa có
+    const studentEmail =
+      student.email && student.email.trim()
+        ? student.email.trim().toLowerCase()
+        : `${code.toLowerCase()}@lopvan.edu.vn`;
+
+    const existingAccount = await User.findOne({
+      $or: [{ studentCode: code }, { email: studentEmail }, { username: code.toLowerCase() }],
+    });
+
+    if (!existingAccount) {
+      await User.create({
+        username: code.toLowerCase(),
+        email: studentEmail,
+        studentCode: code,
+        studentProfile: student._id,
+        password: data.password || 'Password123!',
+        fullName: student.fullName,
+        role: APP_ROLES.USER,
+        status: ACCOUNT_STATUS.ACTIVE,
+        isActive: true,
+        isEmailVerified: true,
+        emailVerifiedAt: new Date(),
+        phoneNumber: student.parentPhone || '',
+      });
+    }
+
     return student;
   }
 
   /**
-   * Cập nhật thông tin chi tiết học sinh
+   * Cập nhật thông tin chi tiết học sinh và đồng bộ sang tài khoản User liên kết
    */
   static async updateStudent(idOrCode: string, payload: any): Promise<IStudentDocument> {
     const student = await this.getStudentById(idOrCode);
+    const oldCode = student.studentCode;
 
     // Nếu người dùng thay đổi mã học sinh, đảm bảo mã mới chưa bị trùng lặp
     if (payload.studentCode && payload.studentCode.toUpperCase() !== student.studentCode) {
@@ -145,7 +180,7 @@ export class StudentService {
     }
 
     if (payload.fullName !== undefined) student.fullName = payload.fullName.trim();
-    if (payload.email !== undefined) student.email = payload.email.trim();
+    if (payload.email !== undefined) student.email = payload.email.trim().toLowerCase();
     if (payload.gender !== undefined) student.gender = payload.gender;
     if (payload.classes !== undefined) student.classes = payload.classes;
     if (payload.parentPhone !== undefined) student.parentPhone = payload.parentPhone.trim();
@@ -156,11 +191,28 @@ export class StudentService {
     if (payload.note !== undefined) student.note = payload.note;
 
     await student.save();
+
+    // Đồng bộ thông tin sang bảng User nếu học sinh đã có tài khoản
+    const linkedUser = await User.findOne({
+      $or: [{ studentProfile: student._id }, { studentCode: oldCode }],
+    });
+    if (linkedUser) {
+      linkedUser.studentCode = student.studentCode;
+      linkedUser.fullName = student.fullName;
+      if (student.email) {
+        linkedUser.email = student.email.toLowerCase();
+      }
+      if (student.parentPhone) {
+        linkedUser.phoneNumber = student.parentPhone;
+      }
+      await linkedUser.save({ validateBeforeSave: false });
+    }
+
     return student;
   }
 
   /**
-   * Xóa mềm học sinh: chuyển học sinh vào "Thùng rác"
+   * Xóa mềm học sinh: chuyển học sinh vào "Thùng rác" và tạm khóa tài khoản đăng nhập
    */
   static async softDeleteStudent(idOrCode: string): Promise<IStudentDocument> {
     const student = await this.getStudentById(idOrCode);
@@ -175,11 +227,25 @@ export class StudentService {
     student.deletedDate = formattedDate;
     await student.save();
 
+    // Tạm khóa tài khoản User của học sinh khi nằm trong thùng rác
+    const linkedUser = await User.findOne({
+      $or: [{ studentProfile: student._id }, { studentCode: student.studentCode }],
+    });
+    if (linkedUser) {
+      linkedUser.status = ACCOUNT_STATUS.LOCKED;
+      linkedUser.isActive = false;
+      await linkedUser.save({ validateBeforeSave: false });
+      await RefreshToken.updateMany(
+        { user: linkedUser._id, isRevoked: false },
+        { isRevoked: true, revokedAt: new Date(), revokedReason: 'STUDENT_SOFT_DELETED' }
+      );
+    }
+
     return student;
   }
 
   /**
-   * Khôi phục học sinh bị xóa mềm từ "Thùng rác"
+   * Khôi phục học sinh bị xóa mềm từ "Thùng rác" và mở lại tài khoản đăng nhập
    */
   static async restoreStudent(idOrCode: string): Promise<IStudentDocument> {
     const student = await this.getStudentById(idOrCode);
@@ -192,14 +258,34 @@ export class StudentService {
     student.status = 'Đang học';
     await student.save();
 
+    const linkedUser = await User.findOne({
+      $or: [{ studentProfile: student._id }, { studentCode: student.studentCode }],
+    });
+    if (linkedUser) {
+      linkedUser.status = ACCOUNT_STATUS.ACTIVE;
+      linkedUser.isActive = true;
+      linkedUser.failedLoginAttempts = 0;
+      linkedUser.lockUntil = null;
+      await linkedUser.save({ validateBeforeSave: false });
+    }
+
     return student;
   }
 
   /**
-   * Xóa vĩnh viễn học sinh khỏi cơ sở dữ liệu
+   * Xóa vĩnh viễn học sinh khỏi cơ sở dữ liệu và xóa tài khoản User liên kết
    */
   static async permanentDeleteStudent(idOrCode: string): Promise<void> {
     const student = await this.getStudentById(idOrCode);
+    const linkedUser = await User.findOne({
+      $or: [{ studentProfile: student._id }, { studentCode: student.studentCode }],
+    });
+
+    if (linkedUser) {
+      await RefreshToken.deleteMany({ user: linkedUser._id });
+      await User.findByIdAndDelete(linkedUser._id);
+    }
+
     await Student.findByIdAndDelete(student._id);
   }
 
@@ -230,4 +316,3 @@ export class StudentService {
     };
   }
 }
-

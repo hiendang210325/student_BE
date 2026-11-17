@@ -1,13 +1,21 @@
-import mongoose from 'mongoose';
+import bcrypt from 'bcryptjs';
 import { User } from '../models/user.model.js';
 import { Student } from '../models/student.model.js';
 import { ClassRoom } from '../models/class.model.js';
+import { RefreshToken } from '../models/refreshToken.model.js';
+import { VerificationToken } from '../models/verificationToken.model.js';
 import { connectDatabase, disconnectDatabase } from '../config/db.js';
-import { APP_ROLES, STUDENT_STATUS, GENDER } from '../config/constants.js';
+import {
+  APP_ROLES,
+  ACCOUNT_STATUS,
+  STUDENT_STATUS,
+  GENDER,
+} from '../config/constants.js';
+import { ENV } from '../config/env.js';
 
 const seedData = async () => {
   try {
-    console.log('[Seed] Connecting to MongoDB...');
+    console.log('[Seed] Connecting to MongoDB Atlas...');
     await connectDatabase();
 
     // 1. Xóa sạch dữ liệu cũ trong các bộ sưu tập (Collections)
@@ -16,43 +24,12 @@ const seedData = async () => {
       User.deleteMany({}),
       Student.deleteMany({}),
       ClassRoom.deleteMany({}),
+      RefreshToken.deleteMany({}),
+      VerificationToken.deleteMany({}),
     ]);
     console.log('[Seed] Collections cleared.');
 
-    // 2. Khởi tạo dữ liệu người dùng (Admin, Giáo viên, Trợ giảng)
-    console.log('[Seed] Seeding Users...');
-    const users = await User.create([
-      {
-        username: 'chivan',
-        password: 'Password123!',
-        email: 'chivan@lopvan.edu.vn',
-        fullName: 'Chị Vân',
-        role: APP_ROLES.ADMIN,
-        phoneNumber: '0901 234 567',
-        isActive: true,
-      },
-      {
-        username: 'huonggiang',
-        password: 'Password123!',
-        email: 'huonggiang@lopvan.edu.vn',
-        fullName: 'Nguyễn Hương Giang',
-        role: APP_ROLES.TEACHER,
-        phoneNumber: '0902 345 678',
-        isActive: true,
-      },
-      {
-        username: 'nhanvien',
-        password: 'Password123!',
-        email: 'trogiang@lopvan.edu.vn',
-        fullName: 'Trần Minh Quân',
-        role: APP_ROLES.STAFF,
-        phoneNumber: '0903 456 789',
-        isActive: true,
-      },
-    ]);
-    console.log(`[Seed] Created ${users.length} users (Admin account: username="chivan", password="Password123!").`);
-
-    // 3. Khởi tạo danh sách các lớp học (Văn 9A, Văn 8B...)
+    // 2. Khởi tạo danh sách các lớp học
     console.log('[Seed] Seeding ClassRooms...');
     const classes = await ClassRoom.create([
       {
@@ -79,7 +56,7 @@ const seedData = async () => {
         name: 'Văn 7C',
         grade: 7,
         academicYear: '2025-2026',
-        homeroomTeacher: 'Cô Giang',
+        homeroomTeacher: 'Chị Vân',
         roomNumber: 'P.101',
         schedule: 'Thứ 4, Thứ 7 (18:00 - 20:00)',
         maxCapacity: 25,
@@ -89,7 +66,7 @@ const seedData = async () => {
         name: 'Văn 6D',
         grade: 6,
         academicYear: '2025-2026',
-        homeroomTeacher: 'Cô Giang',
+        homeroomTeacher: 'Chị Vân',
         roomNumber: 'P.102',
         schedule: 'Thứ 3, Chủ Nhật (08:30 - 10:30)',
         maxCapacity: 25,
@@ -108,7 +85,7 @@ const seedData = async () => {
     ]);
     console.log(`[Seed] Created ${classes.length} classrooms.`);
 
-    // 4. Khởi tạo 42 học sinh đang hoạt động (Khớp chuẩn giao diện "Danh sách 42")
+    // 3. Khởi tạo 42 học sinh đang hoạt động
     console.log('[Seed] Seeding 42 Active Students...');
     const activeStudentData = [
       { code: 'HS0001', name: 'Nguyễn Minh Anh', email: 'minhanh.nguyen@gmail.com', gender: GENDER.FEMALE, classes: ['Văn 9A'], phone: '0900 111 201', status: STUDENT_STATUS.STUDYING },
@@ -170,7 +147,7 @@ const seedData = async () => {
     );
     console.log(`[Seed] Created ${activeStudents.length} active students.`);
 
-    // 5. Khởi tạo 14 học sinh trong thùng rác đã xóa mềm (Khớp chuẩn giao diện "Thùng rác 14")
+    // 4. Khởi tạo 14 học sinh trong thùng rác đã xóa mềm
     console.log('[Seed] Seeding 14 Trash (Soft-deleted) Students...');
     const trashStudentData = [
       { code: 'HS0043', name: 'Vũ Đình Trọng', email: 'dinhtrong.vu@gmail.com', gender: GENDER.MALE, classes: ['Văn 9A'], phone: '0900 111 243', deletedDate: '01/11/2026' },
@@ -205,12 +182,93 @@ const seedData = async () => {
     );
     console.log(`[Seed] Created ${trashStudents.length} trash students.`);
 
+    // 5. Khởi tạo tài khoản người dùng (Chỉ có 2 Role: 'admin' cho Giáo viên và 'user' cho Học sinh)
+    console.log('[Seed] Seeding Users (Roles: admin & user)...');
+    const hashedPassword = await bcrypt.hash('Password123!', ENV.BCRYPT_SALT_ROUNDS);
+
+    const adminAccounts = [
+      {
+        username: 'chivan',
+        email: 'chivan@lopvan.edu.vn',
+        password: hashedPassword,
+        fullName: 'Chị Vân',
+        role: APP_ROLES.ADMIN,
+        status: ACCOUNT_STATUS.ACTIVE,
+        isActive: true,
+        isEmailVerified: true,
+        emailVerifiedAt: new Date(),
+        phoneNumber: '0901 234 567',
+      },
+      {
+        username: 'nguyenvana',
+        email: 'nguyenvana@email.com',
+        password: hashedPassword,
+        fullName: 'Chị Vân (Giáo viên)',
+        role: APP_ROLES.ADMIN,
+        status: ACCOUNT_STATUS.ACTIVE,
+        isActive: true,
+        isEmailVerified: true,
+        emailVerifiedAt: new Date(),
+        phoneNumber: '0901 234 567',
+      },
+    ];
+
+    // Tạo tài khoản đăng nhập cho toàn bộ 42 học sinh đang học (có thể đăng nhập bằng Email hoặc Mã học sinh HS0001..HS0042)
+    const studentAccounts = activeStudents.map((student) => ({
+      username: student.studentCode.toLowerCase(),
+      email: student.email.toLowerCase(),
+      studentCode: student.studentCode.toUpperCase(),
+      studentProfile: student._id,
+      password: hashedPassword,
+      fullName: student.fullName,
+      role: APP_ROLES.USER,
+      status: ACCOUNT_STATUS.ACTIVE,
+      isActive: true,
+      isEmailVerified: true,
+      emailVerifiedAt: new Date(),
+      phoneNumber: student.parentPhone,
+    }));
+
+    // Tạo thêm 2 tài khoản học sinh mẫu ở trạng thái LOCKED và BANNED để kiểm thử bảo mật
+    const testStatusAccounts = [
+      {
+        username: 'hs9998',
+        email: 'locked.student@gmail.com',
+        studentCode: 'HS9998',
+        password: hashedPassword,
+        fullName: 'Học Sinh Tạm Khóa',
+        role: APP_ROLES.USER,
+        status: ACCOUNT_STATUS.LOCKED,
+        isActive: false,
+        isEmailVerified: true,
+        lockUntil: new Date(Date.now() + 15 * 60 * 1000),
+      },
+      {
+        username: 'hs9999',
+        email: 'banned.student@gmail.com',
+        studentCode: 'HS9999',
+        password: hashedPassword,
+        fullName: 'Học Sinh Bị Cấm',
+        role: APP_ROLES.USER,
+        status: ACCOUNT_STATUS.BANNED,
+        isActive: false,
+        isEmailVerified: true,
+      },
+    ];
+
+    const createdUsers = await User.insertMany([
+      ...adminAccounts,
+      ...studentAccounts,
+      ...testStatusAccounts,
+    ]);
+
     console.log('====================================================');
     console.log('✅ [Seed] Database seeding completed successfully!');
-    console.log(`   - Users:        ${users.length}`);
-    console.log(`   - ClassRooms:   ${classes.length}`);
-    console.log(`   - Active List:  ${activeStudents.length} students`);
-    console.log(`   - Trash List:   ${trashStudents.length} students`);
+    console.log(`   - Admin Users ('admin'):  ${adminAccounts.length} (chivan@lopvan.edu.vn / Password123!)`);
+    console.log(`   - Student Users ('user'): ${studentAccounts.length} (HS0001..HS0042 or email / Password123!)`);
+    console.log(`   - ClassRooms:             ${classes.length}`);
+    console.log(`   - Active Students:        ${activeStudents.length}`);
+    console.log(`   - Trash Students:         ${trashStudents.length}`);
     console.log('====================================================');
 
     await disconnectDatabase();
@@ -223,4 +281,3 @@ const seedData = async () => {
 };
 
 seedData();
-

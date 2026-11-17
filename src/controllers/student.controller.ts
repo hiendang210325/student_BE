@@ -1,7 +1,8 @@
 import { Request, Response, NextFunction } from 'express';
 import { StudentService } from '../services/student.service.js';
 import { ApiResponseBuilder } from '../utils/apiResponse.js';
-import { HTTP_STATUS } from '../config/constants.js';
+import { APP_ROLES } from '../config/constants.js';
+import { AppError } from '../utils/apiError.js';
 
 export class StudentController {
   /**
@@ -33,10 +34,24 @@ export class StudentController {
   /**
    * GET /api/students/:id
    * Lấy thông tin chi tiết học sinh theo ID hoặc mã học sinh
+   * - Giáo viên ('admin') có thể xem mọi học sinh
+   * - Học sinh ('user') chỉ có thể xem hồ sơ của chính mình
    */
   static async getStudentById(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const student = await StudentService.getStudentById(req.params.id);
+
+      if (req.user?.role === APP_ROLES.USER) {
+        const isOwnProfile =
+          (req.user.studentCode &&
+            student.studentCode.toUpperCase() === req.user.studentCode.toUpperCase()) ||
+          (req.user.email && student.email.toLowerCase() === req.user.email.toLowerCase());
+
+        if (!isOwnProfile) {
+          throw AppError.forbidden('Bạn chỉ có quyền xem thông tin hồ sơ của chính mình.');
+        }
+      }
+
       ApiResponseBuilder.success(res, student, 'Lấy thông tin học sinh thành công');
     } catch (error) {
       next(error);

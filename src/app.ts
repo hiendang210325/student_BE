@@ -2,19 +2,35 @@ import express, { Application } from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import compression from 'compression';
+import cookieParser from 'cookie-parser';
 import morgan from 'morgan';
 import { ENV } from './config/env.js';
 import { apiRouter } from './routes/index.js';
 import { errorHandler } from './middlewares/error.middleware.js';
 import { notFoundHandler } from './middlewares/notFound.middleware.js';
+import { globalApiRateLimiter } from './middlewares/rateLimit.middleware.js';
+import { csrfProtection } from './middlewares/csrf.middleware.js';
 
 export const createApp = (): Application => {
   const app = express();
 
-  // 1. Thiết lập các tiêu đề HTTP bảo mật (Security Headers)
-  app.use(helmet());
+  // Tin cậy Reverse Proxy đầu tiên để nhận diện đúng IP thực và giao thức HTTPS
+  app.set('trust proxy', 1);
 
-  // 2. Cấu hình bảo mật CORS (cho phép frontend kết nối)
+  // 1. Thiết lập các tiêu đề HTTP bảo mật (Security Headers & HSTS cho HTTPS)
+  app.use(
+    helmet({
+      hsts: ENV.IS_PROD
+        ? {
+            maxAge: 31536000,
+            includeSubDomains: true,
+            preload: true,
+          }
+        : false,
+    })
+  );
+
+  // 2. Cấu hình bảo mật CORS chuẩn cho xác thực Cookie HttpOnly & Bearer Token
   app.use(
     cors({
       origin: (origin, callback) => {
@@ -27,11 +43,23 @@ export const createApp = (): Application => {
       },
       credentials: true,
       methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
-      allowedHeaders: ['Content-Type', 'Authorization'],
+      allowedHeaders: [
+        'Content-Type',
+        'Authorization',
+        'X-CSRF-Token',
+        'X-Requested-With',
+      ],
+      exposedHeaders: [
+        'X-RateLimit-Limit',
+        'X-RateLimit-Remaining',
+        'X-RateLimit-Reset',
+        'Retry-After',
+      ],
     })
   );
 
-  // 3. Phân tích dữ liệu gửi lên (Body Parser) & Nén dữ liệu Gzip (Compression)
+  // 3. Phân tích Cookie HttpOnly, dữ liệu JSON Body & Nén Gzip
+  app.use(cookieParser());
   app.use(compression());
   app.use(express.json({ limit: '10mb' }));
   app.use(express.urlencoded({ extended: true, limit: '10mb' }));
@@ -41,8 +69,8 @@ export const createApp = (): Application => {
     app.use(morgan(ENV.IS_PROD ? 'combined' : 'dev'));
   }
 
-  // 5. Gắn các tuyến đường API với tiền tố /api
-  app.use('/api', apiRouter);
+  // 5. Giới hạn tần suất truy cập API toàn cục & Chống tấn công CSRF
+  app.use('/api', globalApiRateLimiter, csrfProtection, apiRouter);
 
   // 6. Xử lý các tuyến đường không tồn tại (Lỗi 404)
   app.use(notFoundHandler);
@@ -52,4 +80,3 @@ export const createApp = (): Application => {
 
   return app;
 };
-

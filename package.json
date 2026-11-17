@@ -20,8 +20,11 @@
   "author": "Lớp Văn chị Vân Team",
   "license": "ISC",
   "dependencies": {
+    "@types/cookie-parser": "^1.4.10",
+    "@types/nodemailer": "^8.0.2",
     "bcryptjs": "^2.4.3",
     "compression": "^1.7.5",
+    "cookie-parser": "^1.4.7",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
@@ -29,6 +32,7 @@
     "jsonwebtoken": "^9.0.2",
     "mongoose": "^8.9.2",
     "morgan": "^1.10.0",
+    "nodemailer": "^10.6.0",
     "zod": "^3.24.1"
   },
   "devDependencies": {
@@ -44,4 +48,3 @@
     "typescript": "^5.7.2"
   }
 }
-

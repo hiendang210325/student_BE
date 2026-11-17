@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import { StudentController } from '../controllers/student.controller.js';
 import { validateRequest } from '../middlewares/validate.middleware.js';
+import { authenticate, authorize } from '../middlewares/auth.middleware.js';
+import { APP_ROLES } from '../config/constants.js';
 import {
   createStudentSchema,
   updateStudentSchema,
@@ -9,29 +11,58 @@ import {
 
 const router = Router();
 
-// Lấy dữ liệu thống kê tổng quan số lượng học sinh (đang học, bảo lưu, nghỉ học, thùng rác)
-router.get('/stats', StudentController.getStats);
+// Bảo vệ toàn bộ các API học sinh bằng Authentication Middleware
+router.use(authenticate);
 
-// Lấy danh sách học sinh (hỗ trợ danh sách hoạt động, thùng rác, tìm kiếm, lọc theo lớp/trạng thái và phân trang)
-router.get('/', validateRequest(studentQuerySchema), StudentController.getStudents);
+// Lấy dữ liệu thống kê tổng quan số lượng học sinh (Chỉ Admin/Giáo viên)
+router.get('/stats', authorize(APP_ROLES.ADMIN), StudentController.getStats);
 
-// Lấy chi tiết thông tin một học sinh theo mã ID hoặc mã học sinh (studentCode)
-router.get('/:id', StudentController.getStudentById);
+// Lấy danh sách học sinh (Chỉ Admin/Giáo viên)
+router.get(
+  '/',
+  authorize(APP_ROLES.ADMIN),
+  validateRequest(studentQuerySchema),
+  StudentController.getStudents
+);
 
-// Thêm mới một học sinh vào hệ thống
-router.post('/', validateRequest(createStudentSchema), StudentController.createStudent);
+// Lấy chi tiết thông tin một học sinh theo mã ID hoặc mã học sinh (Cho phép cả Admin và Học sinh)
+router.get(
+  '/:id',
+  authorize(APP_ROLES.ADMIN, APP_ROLES.USER),
+  StudentController.getStudentById
+);
 
-// Cập nhật thông tin chi tiết của học sinh
-router.put('/:id', validateRequest(updateStudentSchema), StudentController.updateStudent);
+// Thêm mới một học sinh vào hệ thống (Chỉ Admin/Giáo viên)
+router.post(
+  '/',
+  authorize(APP_ROLES.ADMIN),
+  validateRequest(createStudentSchema),
+  StudentController.createStudent
+);
 
-// Xóa mềm: Chuyển học sinh vào "Thùng rác"
-router.delete('/:id', StudentController.softDeleteStudent);
+// Cập nhật thông tin chi tiết của học sinh (Chỉ Admin/Giáo viên)
+router.put(
+  '/:id',
+  authorize(APP_ROLES.ADMIN),
+  validateRequest(updateStudentSchema),
+  StudentController.updateStudent
+);
 
-// Khôi phục học sinh từ "Thùng rác" trở lại danh sách lớp học
-router.post('/:id/restore', StudentController.restoreStudent);
+// Xóa mềm: Chuyển học sinh vào "Thùng rác" (Chỉ Admin/Giáo viên)
+router.delete('/:id', authorize(APP_ROLES.ADMIN), StudentController.softDeleteStudent);
 
-// Xóa vĩnh viễn học sinh khỏi cơ sở dữ liệu
-router.delete('/:id/permanent', StudentController.permanentDeleteStudent);
+// Khôi phục học sinh từ "Thùng rác" trở lại danh sách lớp học (Chỉ Admin/Giáo viên)
+router.post(
+  '/:id/restore',
+  authorize(APP_ROLES.ADMIN),
+  StudentController.restoreStudent
+);
+
+// Xóa vĩnh viễn học sinh khỏi cơ sở dữ liệu (Chỉ Admin/Giáo viên)
+router.delete(
+  '/:id/permanent',
+  authorize(APP_ROLES.ADMIN),
+  StudentController.permanentDeleteStudent
+);
 
 export const studentRoutes = router;
-
