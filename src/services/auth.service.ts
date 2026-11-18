@@ -73,7 +73,7 @@ export class AuthService {
     return {
       id: user._id.toString(),
       username: user.username,
-      email: user.email,
+      email: user.email || '',
       studentCode: user.studentCode || null,
       fullName: user.fullName,
       role: normalizedRole,
@@ -147,6 +147,14 @@ export class AuthService {
       throw AppError.unauthorized(
         'Thông tin đăng nhập hoặc mật khẩu không chính xác.',
         'INVALID_CREDENTIALS'
+      );
+    }
+
+    // Kiểm tra tài khoản đã bị chuyển vào thùng rác (xóa mềm)
+    if (user.isDeleted) {
+      throw AppError.forbidden(
+        'Tài khoản của bạn đã bị chuyển vào thùng rác hoặc vô hiệu hóa. Vui lòng liên hệ giáo viên quản lý.',
+        'ACCOUNT_DELETED'
       );
     }
 
@@ -251,7 +259,7 @@ export class AuthService {
     const accessToken = signAccessToken({
       userId: user._id.toString(),
       username: user.username,
-      email: user.email,
+      email: user.email || '',
       studentCode: user.studentCode,
       role: normalizedRole,
       sessionId: sessionDoc._id.toString(),
@@ -416,7 +424,7 @@ export class AuthService {
     const newAccessToken = signAccessToken({
       userId: user._id.toString(),
       username: user.username,
-      email: user.email,
+      email: user.email || '',
       studentCode: user.studentCode,
       role: normalizedRole,
       sessionId: newSessionDoc._id.toString(),
@@ -613,7 +621,7 @@ export class AuthService {
     });
 
     const verificationSent = await MailService.sendEmailVerification({
-      to: newUser.email,
+      to: newUser.email || '',
       fullName: newUser.fullName,
       otp,
       verificationToken: rawToken,
@@ -649,6 +657,12 @@ export class AuthService {
         sent: true,
         expiresInMinutes: ENV.OTP_EXPIRES_MINUTES,
       };
+    }
+
+    if (!user.email) {
+      throw AppError.badRequest(
+        'Tài khoản này chưa thiết lập địa chỉ email. Vui lòng liên hệ giáo viên để được hỗ trợ đặt lại mật khẩu.'
+      );
     }
 
     // Vô hiệu hóa các mã đặt lại mật khẩu cũ chưa sử dụng của người dùng này
@@ -934,6 +948,10 @@ export class AuthService {
 
     if (!user) {
       return { sent: true };
+    }
+
+    if (!user.email) {
+      throw AppError.badRequest('Tài khoản này chưa có địa chỉ email để gửi xác thực.');
     }
 
     if (user.isEmailVerified) {

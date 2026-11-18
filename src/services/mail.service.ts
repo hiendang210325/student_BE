@@ -103,6 +103,51 @@ export class MailService {
   }
 
   /**
+   * Gửi Email thông tin tài khoản đăng nhập cho học sinh mới được cấp
+   */
+  static async sendStudentWelcomeEmail(params: {
+    to: string;
+    fullName: string;
+    studentCode: string;
+    password?: string;
+    loginUrl?: string;
+  }): Promise<boolean> {
+    const loginUrl = params.loginUrl || `${ENV.FRONTEND_URL}/login`;
+
+    const html = `
+      <div style="font-family: 'Nunito', Arial, sans-serif; max-width: 560px; margin: 0 auto; padding: 32px; background-color: #FFF6F9; border: 1px solid #F3D9E3; border-radius: 24px; color: #3B2A35;">
+        <h2 style="color: #A61E4D; margin-top: 0;">Lớp Văn chị Vân — Thông tin tài khoản học tập</h2>
+        <p>Xin chào <strong>${params.fullName}</strong>,</p>
+        <p>Chào mừng em đến với Lớp Văn chị Vân! Giáo viên quản lý đã khởi tạo tài khoản học tập trực tuyến dành riêng cho em:</p>
+        <div style="background-color: #FFFFFF; border: 2px dashed #F8A5C2; border-radius: 16px; padding: 20px; margin: 20px 0;">
+          <p style="margin: 6px 0; font-size: 15px;">👉 <strong>Mã học sinh:</strong> <span style="color: #2F6FA8; font-weight: 700;">${params.studentCode}</span></p>
+          <p style="margin: 6px 0; font-size: 15px;">👉 <strong>Email đăng nhập:</strong> ${params.to}</p>
+          ${
+            params.password
+              ? `<p style="margin: 6px 0; font-size: 15px;">🔑 <strong>Mật khẩu ban đầu:</strong> <span style="background: #FFF0F5; padding: 3px 10px; border-radius: 6px; font-weight: 700; color: #D6336C;">${params.password}</span></p>`
+              : ''
+          }
+        </div>
+        <p style="text-align: center; margin: 24px 0;">
+          <a href="${loginUrl}" style="background-color: #D6336C; color: #FFFFFF; text-decoration: none; padding: 12px 28px; border-radius: 12px; font-weight: 700; display: inline-block;">Đăng nhập ngay vào lớp</a>
+        </p>
+        <p style="font-size: 13px; color: #6B5560; line-height: 1.6;">
+          💡 <em>Em có thể đăng nhập bằng địa chỉ Email hoặc Mã học sinh (<strong>${params.studentCode}</strong>). Hãy đổi mật khẩu sau lần đăng nhập đầu tiên để bảo vệ tài khoản nhé!</em>
+        </p>
+      </div>
+    `;
+
+    const text = `Xin chào ${params.fullName}, Tài khoản Lớp Văn chị Vân của em đã sẵn sàng. Mã HS: ${params.studentCode}, Email: ${params.to}, Mật khẩu: ${params.password || '(Đã thiết lập)'}. Link đăng nhập: ${loginUrl}`;
+
+    return this.sendMail({
+      to: params.to,
+      subject: `[Lớp Văn chị Vân] Thông tin tài khoản học sinh - ${params.studentCode}`,
+      html,
+      text,
+    });
+  }
+
+  /**
    * Gửi Email xác nhận tài khoản sau khi đăng ký
    */
   static async sendEmailVerification(params: {

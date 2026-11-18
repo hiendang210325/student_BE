@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { authRoutes } from './auth.routes.js';
 import { studentRoutes } from './student.routes.js';
 import { classRoutes } from './class.routes.js';
+import { accountRoutes } from './account.routes.js';
 import { ApiResponseBuilder } from '../utils/apiResponse.js';
 
 const router = Router();
@@ -20,8 +21,9 @@ router.get('/health', (_req, res) => {
   );
 });
 
-// Gắn kết các tuyến đường nhánh mô-đun (Xác thực, Học sinh, Lớp học)
+// Gắn kết các tuyến đường nhánh mô-đun (Xác thực, Tài khoản, Học sinh, Lớp học)
 router.use('/auth', authRoutes);
+router.use('/accounts', accountRoutes);
 router.use('/students', studentRoutes);
 router.use('/classes', classRoutes);
 

@@ -10,7 +10,7 @@ import { ENV } from '../config/env.js';
 
 export interface IUser {
   username: string;
-  email: string;
+  email?: string | null;
   studentCode?: string | null;
   studentProfile?: mongoose.Types.ObjectId | null;
   password?: string;
@@ -27,6 +27,8 @@ export interface IUser {
   passwordChangedAt?: Date | null;
   avatarUrl?: string;
   phoneNumber?: string;
+  isDeleted: boolean;
+  deletedAt?: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -55,10 +57,12 @@ const userSchema = new Schema<IUserDocument, IUserModel>(
     },
     email: {
       type: String,
-      required: [true, 'Email là bắt buộc'],
+      required: false,
       unique: true,
+      sparse: true,
       trim: true,
       lowercase: true,
+      default: undefined,
       match: [/^\S+@\S+\.\S+$/, 'Email không đúng định dạng'],
       index: true,
     },
@@ -143,6 +147,15 @@ const userSchema = new Schema<IUserDocument, IUserModel>(
       type: String,
       default: '',
       trim: true,
+    },
+    isDeleted: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+    deletedAt: {
+      type: Date,
+      default: null,
     },
   },
   {

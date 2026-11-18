@@ -107,7 +107,7 @@ export const authenticate = async (
     req.user = {
       userId: existingUser._id.toString(),
       username: existingUser.username,
-      email: existingUser.email,
+      email: existingUser.email || '',
       studentCode: existingUser.studentCode,
       role: existingUser.role,
       sessionId: decoded.sessionId,
