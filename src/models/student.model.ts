@@ -64,7 +64,7 @@ const studentSchema = new Schema<IStudentDocument, IStudentModel>(
     },
     parentPhone: {
       type: String,
-      required: [true, 'Số điện thoại phụ huynh là bắt buộc'],
+      default: '',
       trim: true,
       index: true,
     },

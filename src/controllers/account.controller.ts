@@ -1,12 +1,11 @@
 import { Request, Response, NextFunction } from 'express';
-import bcrypt from 'bcryptjs';
-import { User, IUserDocument } from '../models/user.model.js';
+import { User } from '../models/user.model.js';
 import { Student } from '../models/student.model.js';
+import { ClassRoom } from '../models/class.model.js';
 import { RefreshToken } from '../models/refreshToken.model.js';
 import { ApiResponseBuilder } from '../utils/apiResponse.js';
 import { AppError } from '../utils/apiError.js';
-import { HTTP_STATUS, APP_ROLES, ACCOUNT_STATUS } from '../config/constants.js';
-import { ENV } from '../config/env.js';
+import { APP_ROLES, ACCOUNT_STATUS } from '../config/constants.js';
 import { MailService } from '../services/mail.service.js';
 
 export class AccountController {
@@ -38,7 +37,17 @@ export class AccountController {
       }
 
       if (status && status !== 'all') {
-        filter.status = status.toLowerCase();
+        const s = status.toLowerCase();
+        if (s === 'unverified' || s === 'chưa kích hoạt') {
+          filter.isEmailVerified = false;
+        } else if (s === 'locked' || s === 'tạm khóa') {
+          filter.status = ACCOUNT_STATUS.LOCKED;
+        } else if (s === 'active' || s === 'hoạt động') {
+          filter.status = ACCOUNT_STATUS.ACTIVE;
+          filter.isEmailVerified = true;
+        } else {
+          filter.status = s;
+        }
       }
 
       if (search) {
@@ -51,6 +60,36 @@ export class AccountController {
         ];
       }
 
+      // Lọc theo lớp học TRƯỚC khi đếm total và phân trang skip/limit
+      if (className && className !== 'all') {
+        const matchingStudents = await Student.find({
+          isDeleted: false,
+          $or: [{ classes: className }, { className }],
+        })
+          .select('_id studentCode')
+          .lean();
+
+        const matchedProfileIds = matchingStudents.map((s) => s._id);
+        const matchedCodes = matchingStudents
+          .map((s) => s.studentCode)
+          .filter((code): code is string => Boolean(code));
+
+        const classCondition = {
+          $or: [
+            { studentProfile: { $in: matchedProfileIds } },
+            { studentCode: { $in: matchedCodes } },
+          ],
+        };
+
+        if (filter.$or) {
+          const searchOr = filter.$or;
+          delete filter.$or;
+          filter.$and = [{ $or: searchOr }, classCondition];
+        } else {
+          Object.assign(filter, classCondition);
+        }
+      }
+
       // Đếm số lượng theo trạng thái để hiển thị trên các thẻ thống kê KPI (loại trừ tài khoản trong thùng rác)
       const [
         totalAccounts,
@@ -58,25 +97,35 @@ export class AccountController {
         lockedCount,
         unverifiedCount,
         trashCount,
+        distinctStudentClasses,
+        distinctRoomClasses,
       ] = await Promise.all([
         User.countDocuments({ role: APP_ROLES.USER, isDeleted: { $ne: true } }),
         User.countDocuments({ role: APP_ROLES.USER, status: ACCOUNT_STATUS.ACTIVE, isDeleted: { $ne: true } }),
         User.countDocuments({ role: APP_ROLES.USER, status: ACCOUNT_STATUS.LOCKED, isDeleted: { $ne: true } }),
         User.countDocuments({ role: APP_ROLES.USER, isEmailVerified: false, isDeleted: { $ne: true } }),
         User.countDocuments({ role: APP_ROLES.USER, isDeleted: true }),
+        Student.distinct('classes', { isDeleted: false }),
+        ClassRoom.distinct('name'),
       ]);
 
-      const skip = (page - 1) * limit;
+      const availableClasses = Array.from(
+        new Set([...(distinctStudentClasses as string[]), ...(distinctRoomClasses as string[])])
+      )
+        .filter((c) => typeof c === 'string' && c.trim().length > 0 && c !== 'Chưa xếp lớp')
+        .sort((a, b) => a.localeCompare(b, 'vi'));
 
-      const [users, total] = await Promise.all([
-        User.find(filter)
-          .sort({ createdAt: -1 })
-          .skip(skip)
-          .limit(limit)
-          .populate('studentProfile')
-          .lean(),
-        User.countDocuments(filter),
-      ]);
+      const total = await User.countDocuments(filter);
+      const totalPages = Math.max(1, Math.ceil(total / limit));
+      const safePage = Math.min(page, totalPages);
+      const skip = (safePage - 1) * limit;
+
+      const users = await User.find(filter)
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .populate('studentProfile')
+        .lean();
 
       // Lấy thông tin lớp học và phụ huynh từ Student collection cho những user chưa liên kết
       const studentCodes = users
@@ -89,8 +138,7 @@ export class AccountController {
 
       const studentMap = new Map(students.map((s) => [s.studentCode, s]));
 
-      // Lọc theo lớp học nếu có yêu cầu
-      let enrichedUsers = users.map((u) => {
+      const enrichedUsers = users.map((u) => {
         const studentInfo = u.studentCode ? studentMap.get(u.studentCode) : null;
         return {
           id: u._id.toString(),
@@ -112,26 +160,21 @@ export class AccountController {
         };
       });
 
-      if (className && className !== 'all') {
-        enrichedUsers = enrichedUsers.filter(
-          (u) => u.className === className || u.classes.includes(className)
-        );
-      }
-
       ApiResponseBuilder.success(
         res,
         {
           items: enrichedUsers,
           total,
-          page,
+          page: safePage,
           limit,
-          totalPages: Math.ceil(total / limit),
+          totalPages,
           stats: {
             total: totalAccounts,
             active: activeCount,
             locked: lockedCount,
             unverified: unverifiedCount,
             trash: trashCount,
+            classes: availableClasses,
           },
         },
         'Lấy danh sách tài khoản thành công'
@@ -199,7 +242,10 @@ export class AccountController {
         }
       }
 
-      const hashedPassword = await bcrypt.hash(rawPassword, ENV.BCRYPT_SALT_ROUNDS);
+      const cleanClassName =
+        className && typeof className === 'string' && className.trim()
+          ? className.trim()
+          : '';
 
       // Tìm hoặc tạo hồ sơ học sinh tương ứng
       let student = await Student.findOne({ studentCode: cleanCode });
@@ -209,8 +255,8 @@ export class AccountController {
           fullName: fullName.trim(),
           email: cleanEmail || '',
           parentPhone: phoneNumber || '',
-          classes: className ? [className] : ['Văn 9A'],
-          className: className || 'Văn 9A',
+          classes: cleanClassName ? [cleanClassName] : [],
+          className: cleanClassName || 'Chưa xếp lớp',
           gender: 'Nữ',
           status: 'Đang học',
           academicYear: '2026-2027',
@@ -218,6 +264,7 @@ export class AccountController {
         });
       }
 
+      // Lưu mật khẩu thô (rawPassword) để userSchema.pre('save') trong user.model.ts tự động băm BCrypt đúng 1 lần
       const newUser = await User.create({
         username: cleanUsername,
         ...(cleanEmail
@@ -225,7 +272,7 @@ export class AccountController {
           : { isEmailVerified: false }),
         studentCode: cleanCode,
         studentProfile: student._id,
-        password: hashedPassword,
+        password: rawPassword,
         fullName: fullName.trim(),
         role: APP_ROLES.USER,
         status: ACCOUNT_STATUS.ACTIVE,
@@ -323,9 +370,8 @@ export class AccountController {
           ? newPassword.trim()
           : `VanChiVan@${Math.floor(1000 + Math.random() * 9000)}`;
 
-      const hashedPassword = await bcrypt.hash(rawPassword, ENV.BCRYPT_SALT_ROUNDS);
-
-      user.password = hashedPassword;
+      // Gán rawPassword trực tiếp để userSchema.pre('save') tự băm BCrypt 1 lần duy nhất
+      user.password = rawPassword;
       user.passwordChangedAt = new Date();
       user.status = ACCOUNT_STATUS.ACTIVE;
       user.failedLoginAttempts = 0;
@@ -423,6 +469,19 @@ export class AccountController {
       user.status = ACCOUNT_STATUS.LOCKED;
       await user.save();
 
+      // Đồng bộ xóa mềm sang hồ sơ Student liên kết
+      const now = new Date();
+      const formattedDate = `${String(now.getDate()).padStart(2, '0')}/${String(now.getMonth() + 1).padStart(2, '0')}/${now.getFullYear()}`;
+      const studentOrConditions: Record<string, unknown>[] = [];
+      if (user.studentProfile) studentOrConditions.push({ _id: user.studentProfile });
+      if (user.studentCode) studentOrConditions.push({ studentCode: user.studentCode });
+      if (studentOrConditions.length > 0) {
+        await Student.updateMany(
+          { $or: studentOrConditions },
+          { isDeleted: true, deletedDate: formattedDate }
+        );
+      }
+
       // Thu hồi toàn bộ Refresh Token của học sinh trên mọi thiết bị
       await RefreshToken.updateMany({ user: user._id, isRevoked: false }, { isRevoked: true });
 
@@ -466,6 +525,17 @@ export class AccountController {
       user.lockUntil = null;
       await user.save();
 
+      // Đồng bộ khôi phục sang hồ sơ Student liên kết
+      const studentOrConditions: Record<string, unknown>[] = [];
+      if (user.studentProfile) studentOrConditions.push({ _id: user.studentProfile });
+      if (user.studentCode) studentOrConditions.push({ studentCode: user.studentCode });
+      if (studentOrConditions.length > 0) {
+        await Student.updateMany(
+          { $or: studentOrConditions },
+          { $set: { isDeleted: false, status: 'Đang học' }, $unset: { deletedDate: '' } }
+        );
+      }
+
       ApiResponseBuilder.success(
         res,
         {
@@ -497,9 +567,17 @@ export class AccountController {
         throw AppError.forbidden('Không được phép xóa tài khoản Quản trị viên.');
       }
 
+      // Xóa luôn hồ sơ Student liên kết cùng tài khoản và token
+      const studentOrConditions: Record<string, unknown>[] = [];
+      if (user.studentProfile) studentOrConditions.push({ _id: user.studentProfile });
+      if (user.studentCode) studentOrConditions.push({ studentCode: user.studentCode });
+
       await Promise.all([
         User.findByIdAndDelete(id),
         RefreshToken.deleteMany({ user: id }),
+        studentOrConditions.length > 0
+          ? Student.deleteMany({ $or: studentOrConditions })
+          : Promise.resolve(),
       ]);
 
       ApiResponseBuilder.success(
@@ -537,17 +615,17 @@ export class AccountController {
         ];
       }
 
-      const skip = (page - 1) * limit;
+      const total = await User.countDocuments(filter);
+      const totalPages = Math.max(1, Math.ceil(total / limit));
+      const safePage = Math.min(page, totalPages);
+      const skip = (safePage - 1) * limit;
 
-      const [users, total] = await Promise.all([
-        User.find(filter)
-          .sort({ deletedAt: -1, updatedAt: -1 })
-          .skip(skip)
-          .limit(limit)
-          .populate('studentProfile')
-          .lean(),
-        User.countDocuments(filter),
-      ]);
+      const users = await User.find(filter)
+        .sort({ deletedAt: -1, updatedAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .populate('studentProfile')
+        .lean();
 
       const studentCodes = users
         .map((u) => u.studentCode)
@@ -589,9 +667,9 @@ export class AccountController {
         {
           items,
           total,
-          page,
+          page: safePage,
           limit,
-          totalPages: Math.ceil(total / limit),
+          totalPages,
         },
         'Lấy danh sách thùng rác thành công'
       );

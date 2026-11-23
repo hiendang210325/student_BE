@@ -26,7 +26,6 @@ export class StudentService {
   ): Promise<PaginatedData<IStudentDocument>> {
     const page = Math.max(1, Number(query.page) || 1);
     const limit = Math.min(100, Math.max(1, Number(query.limit) || 10));
-    const skip = (page - 1) * limit;
 
     // Xây dựng bộ điều kiện lọc dữ liệu
     const filter: Record<string, any> = {};
@@ -65,17 +64,18 @@ export class StudentService {
     const sortDirection = query.sortOrder === 'asc' ? 1 : -1;
     const sortOption: Record<string, 1 | -1> = { [sortField]: sortDirection };
 
-    const [items, total] = await Promise.all([
-      Student.find(filter).sort(sortOption).skip(skip).limit(limit),
-      Student.countDocuments(filter),
-    ]);
+    // Đếm tổng bản ghi trước và tự động kẹp trang (clamp) về trang hợp lệ gần nhất
+    const total = await Student.countDocuments(filter);
+    const totalPages = Math.max(1, Math.ceil(total / limit));
+    const safePage = Math.min(page, totalPages);
+    const safeSkip = (safePage - 1) * limit;
 
-    const totalPages = Math.ceil(total / limit) || 1;
+    const items = await Student.find(filter).sort(sortOption).skip(safeSkip).limit(limit);
 
     return {
       items,
       total,
-      page,
+      page: safePage,
       limit,
       totalPages,
     };
@@ -188,6 +188,7 @@ export class StudentService {
     if (payload.dateOfBirth !== undefined) student.dateOfBirth = payload.dateOfBirth;
     if (payload.address !== undefined) student.address = payload.address;
     if (payload.academicYear !== undefined) student.academicYear = payload.academicYear;
+    if (payload.gpa !== undefined) student.gpa = payload.gpa;
     if (payload.note !== undefined) student.note = payload.note;
 
     await student.save();
@@ -227,11 +228,13 @@ export class StudentService {
     student.deletedDate = formattedDate;
     await student.save();
 
-    // Tạm khóa tài khoản User của học sinh khi nằm trong thùng rác
+    // Tạm khóa và đồng bộ trạng thái xóa mềm sang tài khoản User của học sinh
     const linkedUser = await User.findOne({
       $or: [{ studentProfile: student._id }, { studentCode: student.studentCode }],
     });
     if (linkedUser) {
+      linkedUser.isDeleted = true;
+      linkedUser.deletedAt = new Date();
       linkedUser.status = ACCOUNT_STATUS.LOCKED;
       linkedUser.isActive = false;
       await linkedUser.save({ validateBeforeSave: false });
@@ -262,6 +265,8 @@ export class StudentService {
       $or: [{ studentProfile: student._id }, { studentCode: student.studentCode }],
     });
     if (linkedUser) {
+      linkedUser.isDeleted = false;
+      linkedUser.deletedAt = null;
       linkedUser.status = ACCOUNT_STATUS.ACTIVE;
       linkedUser.isActive = true;
       linkedUser.failedLoginAttempts = 0;
@@ -298,14 +303,21 @@ export class StudentService {
     studyingCount: number;
     reservedCount: number;
     leaveCount: number;
+    classes: string[];
   }> {
-    const [activeCount, trashCount, studyingCount, reservedCount, leaveCount] = await Promise.all([
-      Student.countDocuments({ isDeleted: false }),
-      Student.countDocuments({ isDeleted: true }),
-      Student.countDocuments({ isDeleted: false, status: 'Đang học' }),
-      Student.countDocuments({ isDeleted: false, status: 'Bảo lưu' }),
-      Student.countDocuments({ isDeleted: false, status: 'Nghỉ học' }),
-    ]);
+    const [activeCount, trashCount, studyingCount, reservedCount, leaveCount, distinctClasses] =
+      await Promise.all([
+        Student.countDocuments({ isDeleted: false }),
+        Student.countDocuments({ isDeleted: true }),
+        Student.countDocuments({ isDeleted: false, status: 'Đang học' }),
+        Student.countDocuments({ isDeleted: false, status: 'Bảo lưu' }),
+        Student.countDocuments({ isDeleted: false, status: 'Nghỉ học' }),
+        Student.distinct('classes', { isDeleted: false }),
+      ]);
+
+    const classes = (distinctClasses as string[])
+      .filter((c) => typeof c === 'string' && c.trim().length > 0)
+      .sort((a, b) => a.localeCompare(b, 'vi'));
 
     return {
       activeCount,
@@ -313,6 +325,7 @@ export class StudentService {
       studyingCount,
       reservedCount,
       leaveCount,
+      classes,
     };
   }
 }
