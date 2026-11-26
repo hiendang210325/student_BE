@@ -2,6 +2,9 @@ import mongoose from 'mongoose';
 import { Student, IStudentDocument } from '../models/student.model.js';
 import { User } from '../models/user.model.js';
 import { RefreshToken } from '../models/refreshToken.model.js';
+import { Submission } from '../models/submission.model.js';
+import { LeaveRequest } from '../models/leaveRequest.model.js';
+import { HomeworkService } from './homework.service.js';
 import { AppError } from '../utils/apiError.js';
 import { PaginatedData } from '../utils/apiResponse.js';
 import { APP_ROLES, ACCOUNT_STATUS } from '../config/constants.js';
@@ -193,6 +196,17 @@ export class StudentService {
 
     await student.save();
 
+    // Đồng bộ tên và mã học sinh sang các đơn xin nghỉ đã gửi
+    await LeaveRequest.updateMany(
+      { studentId: student._id },
+      {
+        $set: {
+          studentCode: student.studentCode,
+          studentName: student.fullName,
+        },
+      }
+    );
+
     // Đồng bộ thông tin sang bảng User nếu học sinh đã có tài khoản
     const linkedUser = await User.findOne({
       $or: [{ studentProfile: student._id }, { studentCode: oldCode }],
@@ -228,6 +242,17 @@ export class StudentService {
     student.deletedDate = formattedDate;
     await student.save();
 
+    // Đồng bộ tên và mã học sinh sang các đơn xin nghỉ đã gửi
+    await LeaveRequest.updateMany(
+      { studentId: student._id },
+      {
+        $set: {
+          studentCode: student.studentCode,
+          studentName: student.fullName,
+        },
+      }
+    );
+
     // Tạm khóa và đồng bộ trạng thái xóa mềm sang tài khoản User của học sinh
     const linkedUser = await User.findOne({
       $or: [{ studentProfile: student._id }, { studentCode: student.studentCode }],
@@ -261,6 +286,17 @@ export class StudentService {
     student.status = 'Đang học';
     await student.save();
 
+    // Đồng bộ tên và mã học sinh sang các đơn xin nghỉ đã gửi
+    await LeaveRequest.updateMany(
+      { studentId: student._id },
+      {
+        $set: {
+          studentCode: student.studentCode,
+          studentName: student.fullName,
+        },
+      }
+    );
+
     const linkedUser = await User.findOne({
       $or: [{ studentProfile: student._id }, { studentCode: student.studentCode }],
     });
@@ -290,6 +326,16 @@ export class StudentService {
       await RefreshToken.deleteMany({ user: linkedUser._id });
       await User.findByIdAndDelete(linkedUser._id);
     }
+
+    const studentSubmissions = await Submission.find({ studentId: student._id }).lean();
+    const photoStoredNames = studentSubmissions.flatMap((s) =>
+      (s.photos || []).map((p) => p.storedName)
+    );
+    await Promise.all([
+      Submission.deleteMany({ studentId: student._id }),
+      LeaveRequest.deleteMany({ studentId: student._id }),
+    ]);
+    await HomeworkService.safeDeleteDiskFilesIfUnused(photoStoredNames);
 
     await Student.findByIdAndDelete(student._id);
   }

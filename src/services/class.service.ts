@@ -1,7 +1,11 @@
 import mongoose from 'mongoose';
-import { ClassRoom, IClassRoomDocument } from '../models/class.model.js';
+import { ClassRoom } from '../models/class.model.js';
 import { Student, IStudentDocument } from '../models/student.model.js';
 import { Attendance } from '../models/attendance.model.js';
+import { Schedule } from '../models/schedule.model.js';
+import { Homework } from '../models/homework.model.js';
+import { HomeworkService } from './homework.service.js';
+import { LeaveRequest } from '../models/leaveRequest.model.js';
 import { AppError } from '../utils/apiError.js';
 
 export interface ClassWithCount {
@@ -147,8 +151,23 @@ export class ClassService {
 
     await cls.save();
 
-    // Nếu tên lớp thay đổi, đồng bộ sang tất cả học sinh thuộc lớp cũ
+    // Nếu tên lớp hoặc phòng học thay đổi, đồng bộ sang lịch dạy và tất cả học sinh thuộc lớp cũ
+    if (nameChanged || data.roomNumber !== undefined) {
+      await Schedule.updateMany(
+        { classId: cls._id },
+        { $set: { className: cls.name, roomNumber: cls.roomNumber || '' } }
+      );
+    }
+
     if (nameChanged) {
+      await Promise.all([
+        Homework.updateMany({ classId: cls._id }, { $set: { className: cls.name } }),
+        LeaveRequest.updateMany(
+          { $or: [{ classId: cls._id }, { className: oldName }] },
+          { $set: { classId: cls._id, className: cls.name } }
+        ),
+      ]);
+
       const affectedStudents = await Student.find({
         $or: [{ classes: oldName }, { className: oldName }],
       });
@@ -207,6 +226,11 @@ export class ClassService {
     await Promise.all([
       ClassRoom.findByIdAndDelete(id),
       Attendance.deleteMany({ classId: cls._id }),
+      Schedule.deleteMany({ classId: cls._id }),
+      HomeworkService.deleteHomeworksByClassId(cls._id),
+      LeaveRequest.deleteMany({
+        $or: [{ classId: cls._id }, { className: classNameToRemove }],
+      }),
     ]);
 
     return { success: true, message: `Đã xóa lớp học ${classNameToRemove} thành công.` };
@@ -292,19 +316,49 @@ export class ClassService {
   }
 
   /**
-   * Lấy dữ liệu điểm danh của lớp học theo ngày (YYYY-MM-DD)
+   * Lấy dữ liệu điểm danh của lớp học theo ngày (YYYY-MM-DD) kèm danh sách học sinh Nghỉ có phép (đơn Đã duyệt)
    */
   static async getAttendance(
     classId: string,
     date: string
-  ): Promise<{ classId: string; date: string; presentStudentIds: string[] }> {
+  ): Promise<{
+    classId: string;
+    date: string;
+    presentStudentIds: string[];
+    approvedLeaves: Array<{
+      studentId: string;
+      reason: string;
+      teacherNote: string;
+    }>;
+  }> {
     if (!mongoose.Types.ObjectId.isValid(classId)) {
       throw AppError.notFound('Không tìm thấy lớp học.');
     }
 
-    const record = await Attendance.findOne({ classId, date });
+    const cls = await ClassRoom.findById(classId).select('_id name').lean();
+    if (!cls) {
+      throw AppError.notFound('Không tìm thấy lớp học.');
+    }
+
+    const [record, approvedLeaveDocs] = await Promise.all([
+      Attendance.findOne({ classId: cls._id, date }),
+      LeaveRequest.find({
+        $or: [{ classId: cls._id }, { className: cls.name }],
+        leaveDate: date,
+        status: 'APPROVED',
+      })
+        .select('studentId reason teacherNote')
+        .lean(),
+    ]);
+
+    const approvedLeaves = approvedLeaveDocs.map((lv) => ({
+      studentId: String(lv.studentId),
+      reason: lv.reason || '',
+      teacherNote: lv.teacherNote || '',
+    }));
+
     if (!record) {
-      return { classId, date, presentStudentIds: [] };
+      return { classId, date, presentStudentIds: [], approvedLeaves };
     }
 
     const json = record.toJSON() as any;
@@ -312,6 +366,7 @@ export class ClassService {
       classId: json.classId,
       date: json.date,
       presentStudentIds: json.presentStudentIds || [],
+      approvedLeaves,
     };
   }
 

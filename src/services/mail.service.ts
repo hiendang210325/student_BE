@@ -64,17 +64,15 @@ export class MailService {
   }
 
   /**
-   * Gửi Email chứa mã OTP 6 số và đường dẫn đặt lại mật khẩu (Quên mật khẩu)
+   * Gửi Email chứa mã OTP 6 số đặt lại mật khẩu (Quên mật khẩu)
    */
   static async sendPasswordResetEmail(params: {
     to: string;
     fullName: string;
     otp: string;
-    resetToken: string;
+    resetToken?: string;
     expiresMinutes: number;
   }): Promise<boolean> {
-    const resetUrl = `${ENV.FRONTEND_URL}/login?resetToken=${params.resetToken}&email=${encodeURIComponent(params.to)}`;
-
     const html = `
       <div style="font-family: 'Nunito', Arial, sans-serif; max-width: 560px; margin: 0 auto; padding: 32px; background-color: #FFF6F9; border: 1px solid #F3D9E3; border-radius: 24px; color: #3B2A35;">
         <h2 style="color: #A61E4D; margin-top: 0;">Lớp Văn chị Vân — Đặt lại mật khẩu</h2>
@@ -84,15 +82,11 @@ export class MailService {
           <p style="margin: 0 0 8px 0; font-size: 14px; color: #6B5560;">Mã xác thực OTP (6 chữ số):</p>
           <div style="font-size: 32px; font-weight: 800; letter-spacing: 8px; color: #A61E4D;">${params.otp}</div>
         </div>
-        <p>Hoặc bạn có thể nhấn trực tiếp vào liên kết bên dưới để đặt lại mật khẩu:</p>
-        <p style="text-align: center; margin: 24px 0;">
-          <a href="${resetUrl}" style="background-color: #D6336C; color: #FFFFFF; text-decoration: none; padding: 12px 24px; border-radius: 12px; font-weight: 700; display: inline-block;">Đặt lại mật khẩu ngay</a>
-        </p>
-        <p style="font-size: 13px; color: #6B5560;">Mã OTP và đường dẫn có hiệu lực trong vòng <strong>${params.expiresMinutes} phút</strong>. Nếu bạn không yêu cầu đặt lại mật khẩu, vui lòng bỏ qua email này.</p>
+        <p style="font-size: 13px; color: #6B5560;">Mã OTP có hiệu lực trong vòng <strong>${params.expiresMinutes} phút</strong>. Nếu bạn không yêu cầu đặt lại mật khẩu, vui lòng bỏ qua email này.</p>
       </div>
     `;
 
-    const text = `Xin chào ${params.fullName}, Mã OTP đặt lại mật khẩu của bạn là: ${params.otp} (Hiệu lực ${params.expiresMinutes} phút). Đường dẫn đặt lại mật khẩu: ${resetUrl}`;
+    const text = `Xin chào ${params.fullName}, Mã OTP đặt lại mật khẩu của bạn là: ${params.otp} (Hiệu lực ${params.expiresMinutes} phút).`;
 
     return this.sendMail({
       to: params.to,

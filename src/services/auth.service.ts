@@ -646,7 +646,6 @@ export class AuthService {
   ): Promise<{
     sent: boolean;
     expiresInMinutes: number;
-    devReset?: { otp: string; resetToken: string };
   }> {
     const cleanEmail = email.trim().toLowerCase();
     const user = await User.findOne({ email: cleanEmail });
@@ -706,7 +705,6 @@ export class AuthService {
     return {
       sent: true,
       expiresInMinutes: ENV.OTP_EXPIRES_MINUTES,
-      ...(!ENV.IS_PROD && { devReset: { otp, resetToken: rawResetToken } }),
     };
   }
 

@@ -1,4 +1,5 @@
 import express, { Application } from 'express';
+import path from 'path';
 import cors from 'cors';
 import helmet from 'helmet';
 import compression from 'compression';
@@ -17,9 +18,12 @@ export const createApp = (): Application => {
   // Tin cậy Reverse Proxy đầu tiên để nhận diện đúng IP thực và giao thức HTTPS
   app.set('trust proxy', 1);
 
-  // 1. Thiết lập các tiêu đề HTTP bảo mật (Security Headers & HSTS cho HTTPS)
+  // 1. Thiết lập các tiêu đề HTTP bảo mật (cho phép nhúng ảnh & PDF đề bài qua cổng Frontend)
   app.use(
     helmet({
+      crossOriginResourcePolicy: { policy: 'cross-origin' },
+      frameguard: false,
+      contentSecurityPolicy: false,
       hsts: ENV.IS_PROD
         ? {
             maxAge: 31536000,
@@ -69,7 +73,28 @@ export const createApp = (): Application => {
     app.use(morgan(ENV.IS_PROD ? 'combined' : 'dev'));
   }
 
-  // 5. Giới hạn tần suất truy cập API toàn cục & Chống tấn công CSRF
+  // 5. Phục vụ tệp đính kèm tĩnh (Đề bài PDF/Word/Excel/Ảnh & Ảnh bài làm học sinh)
+  const uploadsDir = path.resolve(process.cwd(), 'uploads');
+  app.use(
+    '/uploads',
+    (req, res, next) => {
+      if (req.query.download === '1') {
+        const customName =
+          typeof req.query.name === 'string' && req.query.name.trim()
+            ? req.query.name.trim()
+            : path.basename(req.path);
+        const encoded = encodeURIComponent(customName);
+        res.setHeader(
+          'Content-Disposition',
+          `attachment; filename*=UTF-8''${encoded}`
+        );
+      }
+      next();
+    },
+    express.static(uploadsDir)
+  );
+
+  // 6. Giới hạn tần suất truy cập API toàn cục & Chống tấn công CSRF
   app.use('/api', globalApiRateLimiter, csrfProtection, apiRouter);
 
   // 6. Xử lý các tuyến đường không tồn tại (Lỗi 404)
