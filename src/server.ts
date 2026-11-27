@@ -2,11 +2,15 @@ import http from 'http';
 import { createApp } from './app.js';
 import { ENV } from './config/env.js';
 import { connectDatabase, disconnectDatabase } from './config/db.js';
+import { NotificationService } from './services/notification.service.js';
 
 const startServer = async (): Promise<void> => {
   try {
     // 1. Khởi tạo và thiết lập kết nối tới cơ sở dữ liệu MongoDB
     await connectDatabase();
+
+    // 1b. Khởi chạy bộ lập lịch kiểm tra Nhắc lịch học & Nhắc học phí tự động
+    NotificationService.startBackgroundScheduler();
 
     // 2. Khởi tạo ứng dụng Express
     const app = createApp();

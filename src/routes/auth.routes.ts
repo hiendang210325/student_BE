@@ -12,6 +12,7 @@ import {
   changePasswordSchema,
 } from '../validations/auth.validation.js';
 import { authenticate, authorize } from '../middlewares/auth.middleware.js';
+import { uploadProfileAvatar } from '../middlewares/upload.middleware.js';
 import {
   loginRateLimiter,
   otpRateLimiter,
@@ -41,8 +42,14 @@ router.post('/logout', AuthController.logout);
 // 5. Đăng xuất khỏi toàn bộ thiết bị
 router.post('/logout-all', authenticate, AuthController.logoutAllDevices);
 
-// 6. Lấy thông tin người dùng hiện tại (Duy trì phiên đăng nhập)
+// 6. Lấy và cập nhật thông tin người dùng hiện tại
 router.get('/me', authenticate, AuthController.getCurrentUser);
+router.put(
+  '/profile',
+  authenticate,
+  uploadProfileAvatar,
+  AuthController.updateProfile
+);
 
 // 7. Quản lý phiên đăng nhập trên nhiều thiết bị
 router.get('/sessions', authenticate, AuthController.getActiveSessions);

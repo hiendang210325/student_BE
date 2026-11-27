@@ -6,6 +6,8 @@ import { accountRoutes } from './account.routes.js';
 import { scheduleRoutes } from './schedule.routes.js';
 import { homeworkRoutes } from './homework.routes.js';
 import { leaveRequestRoutes } from './leaveRequest.routes.js';
+import { tuitionRoutes } from './tuition.routes.js';
+import { notificationRoutes } from './notification.routes.js';
 import { ApiResponseBuilder } from '../utils/apiResponse.js';
 
 const router = Router();
@@ -32,6 +34,8 @@ router.use('/classes', classRoutes);
 router.use('/schedules', scheduleRoutes);
 router.use('/homeworks', homeworkRoutes);
 router.use('/leave-requests', leaveRequestRoutes);
+router.use('/tuition', tuitionRoutes);
+router.use('/notifications', notificationRoutes);
 
 export const apiRouter = router;
 

@@ -6,6 +6,7 @@ import { Schedule } from '../models/schedule.model.js';
 import { Homework } from '../models/homework.model.js';
 import { HomeworkService } from './homework.service.js';
 import { LeaveRequest } from '../models/leaveRequest.model.js';
+import { TuitionRecord } from '../models/tuition.model.js';
 import { AppError } from '../utils/apiError.js';
 
 export interface ClassWithCount {
@@ -166,6 +167,7 @@ export class ClassService {
           { $or: [{ classId: cls._id }, { className: oldName }] },
           { $set: { classId: cls._id, className: cls.name } }
         ),
+        TuitionRecord.updateMany({ classId: cls._id }, { $set: { className: cls.name } }),
       ]);
 
       const affectedStudents = await Student.find({
@@ -231,6 +233,7 @@ export class ClassService {
       LeaveRequest.deleteMany({
         $or: [{ classId: cls._id }, { className: classNameToRemove }],
       }),
+      TuitionRecord.deleteMany({ classId: cls._id }),
     ]);
 
     return { success: true, message: `Đã xóa lớp học ${classNameToRemove} thành công.` };

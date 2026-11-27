@@ -1,5 +1,8 @@
+import fs from 'fs';
+import path from 'path';
 import bcrypt from 'bcryptjs';
 import { User, IUserDocument } from '../models/user.model.js';
+import { AVATAR_UPLOADS_DIR } from '../middlewares/upload.middleware.js';
 import { Student } from '../models/student.model.js';
 import { RefreshToken } from '../models/refreshToken.model.js';
 import { VerificationToken } from '../models/verificationToken.model.js';
@@ -39,7 +42,11 @@ export interface FormattedUserResponse {
   isEmailVerified: boolean;
   avatarUrl?: string;
   phoneNumber?: string;
+  title?: string;
+  bio?: string;
+  address?: string;
   lastLoginAt?: Date | null;
+  createdAt?: Date;
 }
 
 export interface AuthSessionResult {
@@ -82,7 +89,11 @@ export class AuthService {
       isEmailVerified: Boolean(user.isEmailVerified),
       avatarUrl: user.avatarUrl || '',
       phoneNumber: user.phoneNumber || '',
+      title: user.title || 'Giáo viên phụ trách',
+      bio: user.bio || '',
+      address: user.address || '',
       lastLoginAt: user.lastLoginAt || null,
+      createdAt: user.createdAt,
     };
   }
 
@@ -1053,5 +1064,145 @@ export class AuthService {
       revokedAt: new Date(),
       revokedReason: 'PASSWORD_CHANGED',
     });
+  }
+
+  /**
+   * 15. CẬP NHẬT THÔNG TIN HỒ SƠ & ẢNH ĐẠI DIỆN (PUT /api/auth/profile)
+   */
+  static async updateProfile(
+    userId: string,
+    payload: {
+      fullName?: string;
+      username?: string;
+      email?: string;
+      phoneNumber?: string;
+      title?: string;
+      bio?: string;
+      address?: string;
+      removeAvatar?: string | boolean;
+    },
+    avatarFile?: Express.Multer.File
+  ): Promise<FormattedUserResponse> {
+    const cleanupUploadedAvatar = async () => {
+      if (avatarFile?.path && fs.existsSync(avatarFile.path)) {
+        await fs.promises.unlink(avatarFile.path).catch(() => {});
+      }
+    };
+
+    try {
+      const user = await User.findById(userId);
+      if (!user) {
+        throw AppError.notFound('Không tìm thấy tài khoản người dùng.');
+      }
+
+      if (payload.fullName !== undefined) {
+        const cleanName = String(payload.fullName).trim();
+        if (cleanName.length < 2) {
+          throw AppError.badRequest('Họ và tên phải có ít nhất 2 ký tự.');
+        }
+        user.fullName = cleanName;
+      }
+
+      if (payload.username !== undefined) {
+        const cleanUsername = String(payload.username).trim().toLowerCase();
+        if (cleanUsername.length < 3 || cleanUsername.length > 50) {
+          throw AppError.badRequest('Tên đăng nhập phải từ 3 đến 50 ký tự.');
+        }
+        if (!/^[a-z0-9._-]+$/.test(cleanUsername)) {
+          throw AppError.badRequest(
+            'Tên đăng nhập chỉ được chứa chữ thường, chữ số và dấu chấm, gạch ngang, gạch dưới.'
+          );
+        }
+        if (cleanUsername !== user.username) {
+          const existingUsername = await User.findOne({
+            username: cleanUsername,
+            _id: { $ne: user._id },
+          }).lean();
+          if (existingUsername) {
+            throw AppError.conflict(`Tên đăng nhập "${cleanUsername}" đã được sử dụng.`);
+          }
+          user.username = cleanUsername;
+        }
+      }
+
+      if (payload.email !== undefined) {
+        const cleanEmail = String(payload.email).trim().toLowerCase();
+        if (cleanEmail) {
+          if (!/^\S+@\S+\.\S+$/.test(cleanEmail)) {
+            throw AppError.badRequest('Địa chỉ Email không đúng định dạng.');
+          }
+          if (cleanEmail !== (user.email || '')) {
+            const existingEmail = await User.findOne({
+              email: cleanEmail,
+              _id: { $ne: user._id },
+            }).lean();
+            if (existingEmail) {
+              throw AppError.conflict(`Địa chỉ Email "${cleanEmail}" đã được sử dụng.`);
+            }
+            user.email = cleanEmail;
+          }
+        } else {
+          user.email = undefined;
+        }
+      }
+
+      if (payload.phoneNumber !== undefined) {
+        const cleanPhone = String(payload.phoneNumber).trim();
+        if (cleanPhone && !/^[0-9+\s.-]{8,15}$/.test(cleanPhone)) {
+          throw AppError.badRequest('Số điện thoại liên hệ không hợp lệ.');
+        }
+        user.phoneNumber = cleanPhone;
+      }
+
+      if (payload.title !== undefined) {
+        user.title = String(payload.title).trim().slice(0, 100);
+      }
+
+      if (payload.bio !== undefined) {
+        user.bio = String(payload.bio).trim().slice(0, 400);
+      }
+
+      if (payload.address !== undefined) {
+        user.address = String(payload.address).trim().slice(0, 200);
+      }
+
+      const oldAvatarUrl = user.avatarUrl || '';
+      const shouldRemoveOldAvatar =
+        payload.removeAvatar === true || payload.removeAvatar === 'true';
+
+      if (avatarFile) {
+        user.avatarUrl = `/uploads/avatars/${avatarFile.filename}`;
+      } else if (shouldRemoveOldAvatar) {
+        user.avatarUrl = '';
+      }
+
+      await user.save();
+
+      // Dọn dẹp tệp ảnh đại diện cũ trên ổ đĩa nếu đã thay ảnh mới hoặc gỡ bỏ
+      if (
+        oldAvatarUrl &&
+        oldAvatarUrl.startsWith('/uploads/avatars/') &&
+        oldAvatarUrl !== user.avatarUrl
+      ) {
+        const oldFilename = path.basename(oldAvatarUrl);
+        const oldFullPath = path.join(AVATAR_UPLOADS_DIR, oldFilename);
+        if (fs.existsSync(oldFullPath)) {
+          await fs.promises.unlink(oldFullPath).catch(() => {});
+        }
+      }
+
+      // Nếu là tài khoản học sinh có liên kết Student, đồng bộ ngược tên và email
+      if (user.studentProfile) {
+        await Student.findByIdAndUpdate(user.studentProfile, {
+          fullName: user.fullName,
+          email: user.email || '',
+        }).catch(() => {});
+      }
+
+      return this.formatUser(user);
+    } catch (err) {
+      await cleanupUploadedAvatar();
+      throw err;
+    }
   }
 }

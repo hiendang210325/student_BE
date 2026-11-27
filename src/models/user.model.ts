@@ -27,6 +27,9 @@ export interface IUser {
   passwordChangedAt?: Date | null;
   avatarUrl?: string;
   phoneNumber?: string;
+  title?: string;
+  bio?: string;
+  address?: string;
   isDeleted: boolean;
   deletedAt?: Date | null;
   createdAt: Date;
@@ -147,6 +150,24 @@ const userSchema = new Schema<IUserDocument, IUserModel>(
       type: String,
       default: '',
       trim: true,
+    },
+    title: {
+      type: String,
+      default: 'Giáo viên phụ trách',
+      trim: true,
+      maxlength: [100, 'Chức danh tối đa 100 ký tự'],
+    },
+    bio: {
+      type: String,
+      default: '',
+      trim: true,
+      maxlength: [400, 'Giới thiệu tối đa 400 ký tự'],
+    },
+    address: {
+      type: String,
+      default: '',
+      trim: true,
+      maxlength: [200, 'Địa chỉ tối đa 200 ký tự'],
     },
     isDeleted: {
       type: Boolean,

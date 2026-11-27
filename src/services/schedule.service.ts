@@ -3,6 +3,7 @@ import { Schedule, IScheduleDocument, WeekdayCode } from '../models/schedule.mod
 import { ClassRoom } from '../models/class.model.js';
 import { Student } from '../models/student.model.js';
 import { User } from '../models/user.model.js';
+import { NotificationService } from './notification.service.js';
 import { AppError } from '../utils/apiError.js';
 import { APP_ROLES } from '../config/constants.js';
 
@@ -384,6 +385,15 @@ export class ScheduleService {
 
     schedule.cancelledDates = Array.from(currentSet).sort();
     await schedule.save();
+
+    if (cancelled) {
+      await NotificationService.notifyClassSessionCancelled({
+        className: schedule.className,
+        dateYmd: date,
+        startTime: schedule.startTime,
+        endTime: schedule.endTime,
+      });
+    }
 
     return schedule;
   }

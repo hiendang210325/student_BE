@@ -9,6 +9,7 @@ import { User } from '../models/user.model.js';
 import { ClassRoom } from '../models/class.model.js';
 import { Schedule, WeekdayCode } from '../models/schedule.model.js';
 import { Attendance } from '../models/attendance.model.js';
+import { NotificationService } from './notification.service.js';
 import { AppError } from '../utils/apiError.js';
 
 const DATE_YMD_REGEX = /^\d{4}-\d{2}-\d{2}$/;
@@ -481,6 +482,16 @@ export class LeaveRequestService {
         );
       }
     }
+
+    await NotificationService.notifyLeaveReviewed({
+      studentId: doc.studentId,
+      studentName: doc.studentName,
+      className: doc.className,
+      leaveDate: doc.leaveDate,
+      status: payload.status,
+      teacherNote: doc.teacherNote,
+      reviewedByName,
+    });
 
     return doc;
   }

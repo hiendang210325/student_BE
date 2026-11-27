@@ -15,6 +15,7 @@ import {
 import { ClassRoom } from '../models/class.model.js';
 import { Student, IStudentDocument } from '../models/student.model.js';
 import { User } from '../models/user.model.js';
+import { NotificationService } from './notification.service.js';
 import { AppError } from '../utils/apiError.js';
 import {
   HOMEWORK_UPLOADS_DIR,
@@ -421,6 +422,18 @@ export class HomeworkService {
         )
       );
 
+      await Promise.all(
+        createdDocs.map((hw) =>
+          NotificationService.notifyHomeworkAssigned({
+            className: hw.className,
+            title: hw.title,
+            dueDate: hw.dueDate,
+            dueTime: hw.dueTime,
+            senderName: assignedByName,
+          })
+        )
+      );
+
       return createdDocs;
     } catch (err) {
       await this.cleanupUploadedMulterFiles(files);
@@ -741,7 +754,22 @@ export class HomeworkService {
     await submission.save();
 
     // Tự động tính lại Điểm TB tích lũy (GPA) trong hồ sơ học sinh
-    const updatedGpa = await this.recalculateStudentGpa(studentId);
+    const [updatedGpa, gradedStudent] = await Promise.all([
+      this.recalculateStudentGpa(studentId),
+      Student.findById(studentId).select('fullName').lean(),
+    ]);
+
+    if (gradedStudent) {
+      await NotificationService.notifyHomeworkGraded({
+        studentId,
+        studentName: gradedStudent.fullName,
+        className: homework.className,
+        homeworkTitle: homework.title,
+        score: roundedScore,
+        comment,
+        gradedByName,
+      });
+    }
 
     return {
       submission: submission.toJSON(),

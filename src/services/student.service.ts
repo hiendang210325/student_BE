@@ -4,6 +4,8 @@ import { User } from '../models/user.model.js';
 import { RefreshToken } from '../models/refreshToken.model.js';
 import { Submission } from '../models/submission.model.js';
 import { LeaveRequest } from '../models/leaveRequest.model.js';
+import { TuitionRecord } from '../models/tuition.model.js';
+import { Notification } from '../models/notification.model.js';
 import { HomeworkService } from './homework.service.js';
 import { AppError } from '../utils/apiError.js';
 import { PaginatedData } from '../utils/apiResponse.js';
@@ -196,16 +198,27 @@ export class StudentService {
 
     await student.save();
 
-    // Đồng bộ tên và mã học sinh sang các đơn xin nghỉ đã gửi
-    await LeaveRequest.updateMany(
-      { studentId: student._id },
-      {
-        $set: {
-          studentCode: student.studentCode,
-          studentName: student.fullName,
-        },
-      }
-    );
+    // Đồng bộ tên và mã học sinh sang các đơn xin nghỉ và phiếu học phí
+    await Promise.all([
+      LeaveRequest.updateMany(
+        { studentId: student._id },
+        {
+          $set: {
+            studentCode: student.studentCode,
+            studentName: student.fullName,
+          },
+        }
+      ),
+      TuitionRecord.updateMany(
+        { studentId: student._id },
+        {
+          $set: {
+            studentCode: student.studentCode,
+            studentName: student.fullName,
+          },
+        }
+      ),
+    ]);
 
     // Đồng bộ thông tin sang bảng User nếu học sinh đã có tài khoản
     const linkedUser = await User.findOne({
@@ -242,16 +255,27 @@ export class StudentService {
     student.deletedDate = formattedDate;
     await student.save();
 
-    // Đồng bộ tên và mã học sinh sang các đơn xin nghỉ đã gửi
-    await LeaveRequest.updateMany(
-      { studentId: student._id },
-      {
-        $set: {
-          studentCode: student.studentCode,
-          studentName: student.fullName,
-        },
-      }
-    );
+    // Đồng bộ tên và mã học sinh sang các đơn xin nghỉ và phiếu học phí
+    await Promise.all([
+      LeaveRequest.updateMany(
+        { studentId: student._id },
+        {
+          $set: {
+            studentCode: student.studentCode,
+            studentName: student.fullName,
+          },
+        }
+      ),
+      TuitionRecord.updateMany(
+        { studentId: student._id },
+        {
+          $set: {
+            studentCode: student.studentCode,
+            studentName: student.fullName,
+          },
+        }
+      ),
+    ]);
 
     // Tạm khóa và đồng bộ trạng thái xóa mềm sang tài khoản User của học sinh
     const linkedUser = await User.findOne({
@@ -286,16 +310,27 @@ export class StudentService {
     student.status = 'Đang học';
     await student.save();
 
-    // Đồng bộ tên và mã học sinh sang các đơn xin nghỉ đã gửi
-    await LeaveRequest.updateMany(
-      { studentId: student._id },
-      {
-        $set: {
-          studentCode: student.studentCode,
-          studentName: student.fullName,
-        },
-      }
-    );
+    // Đồng bộ tên và mã học sinh sang các đơn xin nghỉ và phiếu học phí
+    await Promise.all([
+      LeaveRequest.updateMany(
+        { studentId: student._id },
+        {
+          $set: {
+            studentCode: student.studentCode,
+            studentName: student.fullName,
+          },
+        }
+      ),
+      TuitionRecord.updateMany(
+        { studentId: student._id },
+        {
+          $set: {
+            studentCode: student.studentCode,
+            studentName: student.fullName,
+          },
+        }
+      ),
+    ]);
 
     const linkedUser = await User.findOne({
       $or: [{ studentProfile: student._id }, { studentCode: student.studentCode }],
@@ -334,6 +369,16 @@ export class StudentService {
     await Promise.all([
       Submission.deleteMany({ studentId: student._id }),
       LeaveRequest.deleteMany({ studentId: student._id }),
+      TuitionRecord.deleteMany({ studentId: student._id }),
+      Notification.updateMany(
+        { recipientStudentIds: student._id },
+        {
+          $pull: {
+            recipientStudentIds: student._id,
+            readByStudentIds: student._id,
+          },
+        }
+      ),
     ]);
     await HomeworkService.safeDeleteDiskFilesIfUnused(photoStoredNames);
 

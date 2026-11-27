@@ -178,4 +178,117 @@ export class MailService {
       text,
     });
   }
+
+  /**
+   * Gửi Email thông báo Phiếu học phí hàng tháng cho Học sinh / Phụ huynh
+   */
+  static async sendTuitionSlipEmail(params: {
+    to: string;
+    studentName: string;
+    studentCode: string;
+    className: string;
+    monthLabel: string;
+    formattedAmount: string;
+    transferContent: string;
+    teacherComment?: string;
+    status: 'UNPAID' | 'PAID';
+  }): Promise<boolean> {
+    const tuitionUrl = `${ENV.FRONTEND_URL}/tuition`;
+    const statusBadge =
+      params.status === 'PAID'
+        ? '<span style="background: #DCEBFA; color: #1F4E79; padding: 4px 12px; border-radius: 999px; font-size: 12px; font-weight: 700;">Đã thanh toán</span>'
+        : '<span style="background: #FFE0EB; color: #A61E4D; padding: 4px 12px; border-radius: 999px; font-size: 12px; font-weight: 700;">Chờ thanh toán</span>';
+
+    const commentHtml = params.teacherComment
+      ? `
+        <div style="background-color: #E9F3FF; border-radius: 16px; padding: 16px 20px; margin: 20px 0;">
+          <p style="margin: 0 0 6px 0; font-size: 14px; font-weight: 700; color: #1F4E79;">Nhận xét của giáo viên:</p>
+          <p style="margin: 0; font-size: 14px; line-height: 1.6; color: #3B2A35;">${params.teacherComment}</p>
+        </div>
+      `
+      : '';
+
+    const html = `
+      <div style="font-family: 'Nunito', Arial, sans-serif; max-width: 580px; margin: 0 auto; padding: 32px; background-color: #FBF6EA; border: 2px solid #F8A5C2; border-radius: 24px; color: #3B2A35;">
+        <div style="text-align: center; margin-bottom: 20px;">
+          <h2 style="color: #A61E4D; margin: 0;">Phiếu học phí tháng ${params.monthLabel}</h2>
+          <p style="margin: 4px 0 10px 0; font-size: 14px; color: #6B5560; font-weight: 600;">Lớp Văn chị Vân</p>
+          ${statusBadge}
+        </div>
+
+        <div style="background-color: #FFFFFF; border: 1px solid #F3D9E3; border-radius: 16px; padding: 16px 20px; margin-bottom: 16px;">
+          <p style="margin: 6px 0; font-size: 14px;"><strong>Họ và tên:</strong> ${params.studentName}</p>
+          <p style="margin: 6px 0; font-size: 14px;"><strong>Mã học sinh:</strong> ${params.studentCode}</p>
+          <p style="margin: 6px 0; font-size: 14px;"><strong>Lớp:</strong> ${params.className}</p>
+          <p style="margin: 6px 0; font-size: 14px;"><strong>Tháng:</strong> ${params.monthLabel}</p>
+        </div>
+
+        <div style="background-color: #FFE0EB; border-radius: 16px; padding: 18px; text-align: center; margin-bottom: 16px;">
+          <div style="font-size: 13px; font-weight: 700; color: #A61E4D;">Học phí 1 tháng</div>
+          <div style="font-size: 32px; font-weight: 800; color: #A61E4D; margin-top: 4px;">${params.formattedAmount}</div>
+        </div>
+
+        <div style="background-color: #FFFFFF; border: 1px solid #F3D9E3; border-radius: 16px; padding: 16px 20px;">
+          <p style="margin: 0 0 8px 0; font-size: 14px; font-weight: 700; color: #3B2A35;">Thông tin chuyển khoản học phí:</p>
+          <p style="margin: 4px 0; font-size: 14px;">• <strong>Chủ tài khoản:</strong> HA THAO VAN</p>
+          <p style="margin: 4px 0; font-size: 14px;">• <strong>Số tài khoản:</strong> 1907 3422 4380 15 (Techcombank)</p>
+          <p style="margin: 4px 0; font-size: 14px;">• <strong>Nội dung chuyển khoản:</strong> <span style="color: #A61E4D; font-weight: 700;">${params.transferContent}</span></p>
+        </div>
+
+        ${commentHtml}
+
+        <p style="text-align: center; margin: 24px 0 12px 0;">
+          <a href="${tuitionUrl}" style="background-color: #D6336C; color: #FFFFFF; text-decoration: none; padding: 12px 24px; border-radius: 12px; font-weight: 700; display: inline-block;">Xem phiếu học phí &amp; quét mã QR trên web</a>
+        </p>
+
+        <p style="text-align: center; font-size: 13px; font-style: italic; color: #A61E4D; margin-bottom: 0;">
+          Cảm ơn phụ huynh đã đồng hành cùng lớp! — Chị Vân
+        </p>
+      </div>
+    `;
+
+    const text = `Phiếu học phí tháng ${params.monthLabel} - Học sinh ${params.studentName} (${params.studentCode} - ${params.className}): ${params.formattedAmount}. Chủ TK: HA THAO VAN - STK: 1907 3422 4380 15 - Nội dung CK: ${params.transferContent}. Xem chi tiết tại: ${tuitionUrl}`;
+
+    return this.sendMail({
+      to: params.to,
+      subject: `[Lớp Văn chị Vân] Phiếu học phí tháng ${params.monthLabel} — ${params.studentName} (${params.className})`,
+      html,
+      text,
+    });
+  }
+
+  /**
+   * Gửi Email thông báo chung từ Giáo viên tới Học sinh / Phụ huynh
+   */
+  static async sendGeneralNotificationEmail(params: {
+    to: string;
+    studentName: string;
+    title: string;
+    body: string;
+    senderName: string;
+    typeLabel: string;
+  }): Promise<boolean> {
+    const notificationsUrl = `${ENV.FRONTEND_URL}/notifications`;
+    const html = `
+      <div style="font-family: 'Nunito', Arial, sans-serif; max-width: 560px; margin: 0 auto; padding: 32px; background-color: #FFF6F9; border: 1px solid #F3D9E3; border-radius: 24px; color: #3B2A35;">
+        <div style="margin-bottom: 12px;">
+          <span style="background: #DCEBFA; color: #1F4E79; padding: 4px 12px; border-radius: 999px; font-size: 12px; font-weight: 700;">${params.typeLabel}</span>
+        </div>
+        <h2 style="color: #A61E4D; margin: 0 0 12px 0;">${params.title}</h2>
+        <p>Xin chào <strong>${params.studentName}</strong>,</p>
+        <div style="background-color: #FFFFFF; border: 1px solid #F3D9E3; border-radius: 16px; padding: 18px 20px; margin: 18px 0; line-height: 1.65; white-space: pre-line;">${params.body}</div>
+        <p style="text-align: center; margin: 24px 0 12px 0;">
+          <a href="${notificationsUrl}" style="background-color: #D6336C; color: #FFFFFF; text-decoration: none; padding: 12px 24px; border-radius: 12px; font-weight: 700; display: inline-block;">Mở trang Thông báo</a>
+        </p>
+        <p style="font-size: 13px; color: #6B5560; margin-bottom: 0;">Gửi từ <strong>${params.senderName}</strong> · Lớp Văn chị Vân</p>
+      </div>
+    `;
+
+    return this.sendMail({
+      to: params.to,
+      subject: `[Lớp Văn chị Vân] ${params.title}`,
+      html,
+      text: `Xin chào ${params.studentName}, ${params.title}: ${params.body}`,
+    });
+  }
 }

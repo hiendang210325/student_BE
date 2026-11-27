@@ -480,4 +480,39 @@ export class AuthController {
       'Khởi tạo mã bảo mật CSRF thành công'
     );
   }
+
+  /**
+   * 16. PUT /api/auth/profile
+   * Cập nhật thông tin hồ sơ & ảnh đại diện của tài khoản đang đăng nhập
+   */
+  static async updateProfile(
+    req: Request,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> {
+    try {
+      const userId = req.user?.userId;
+      if (!userId) {
+        res.status(HTTP_STATUS.UNAUTHORIZED).json({
+          success: false,
+          message: 'Chưa đăng nhập',
+        });
+        return;
+      }
+
+      const updatedUser = await AuthService.updateProfile(
+        userId,
+        req.body,
+        req.file
+      );
+
+      ApiResponseBuilder.success(
+        res,
+        updatedUser,
+        'Đã lưu cập nhật thông tin cá nhân thành công'
+      );
+    } catch (error) {
+      next(error);
+    }
+  }
 }

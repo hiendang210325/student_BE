@@ -7,9 +7,13 @@ import { AppError } from '../utils/apiError.js';
 
 export const UPLOADS_ROOT_DIR = path.resolve(process.cwd(), 'uploads');
 export const HOMEWORK_UPLOADS_DIR = path.join(UPLOADS_ROOT_DIR, 'homeworks');
+export const AVATAR_UPLOADS_DIR = path.join(UPLOADS_ROOT_DIR, 'avatars');
 
 if (!fs.existsSync(HOMEWORK_UPLOADS_DIR)) {
   fs.mkdirSync(HOMEWORK_UPLOADS_DIR, { recursive: true });
+}
+if (!fs.existsSync(AVATAR_UPLOADS_DIR)) {
+  fs.mkdirSync(AVATAR_UPLOADS_DIR, { recursive: true });
 }
 
 /**
@@ -143,6 +147,47 @@ export const uploadSubmissionPhotos = (
         return next(AppError.badRequest('Chỉ được tải lên tối đa 10 ảnh trang vở cho mỗi bài nộp.'));
       }
       return next(AppError.badRequest(`Lỗi tải ảnh lên: ${err.message}`));
+    }
+    return next(err);
+  });
+};
+
+const avatarStorage = multer.diskStorage({
+  destination: (_req, _file, cb) => {
+    if (!fs.existsSync(AVATAR_UPLOADS_DIR)) {
+      fs.mkdirSync(AVATAR_UPLOADS_DIR, { recursive: true });
+    }
+    cb(null, AVATAR_UPLOADS_DIR);
+  },
+  filename: (_req, file, cb) => {
+    const originalDecoded = decodeOriginalFilename(file.originalname);
+    const ext = path.extname(originalDecoded).toLowerCase() || '.jpg';
+    const uniqueSuffix = `${Date.now()}-${crypto.randomBytes(6).toString('hex')}`;
+    cb(null, `avatar-${uniqueSuffix}${ext}`);
+  },
+});
+
+const rawUploadAvatar = multer({
+  storage: avatarStorage,
+  fileFilter: submissionImageFilter,
+  limits: {
+    fileSize: 5 * 1024 * 1024, // 5 MB cho ảnh đại diện
+    files: 1,
+  },
+}).single('avatar');
+
+export const uploadProfileAvatar = (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): void => {
+  rawUploadAvatar(req, res, (err: any) => {
+    if (!err) return next();
+    if (err instanceof multer.MulterError) {
+      if (err.code === 'LIMIT_FILE_SIZE') {
+        return next(AppError.badRequest('Ảnh đại diện không được vượt quá 5 MB.'));
+      }
+      return next(AppError.badRequest(`Lỗi tải ảnh đại diện: ${err.message}`));
     }
     return next(err);
   });
