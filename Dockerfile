@@ -5,40 +5,44 @@ FROM node:22-alpine AS builder
 
 WORKDIR /app
 
-# Sao chép tệp cấu hình package để tận dụng bộ nhớ đệm (Docker cache)
+# Sao chép tệp cấu hình package để tận dụng bộ nhớ đệm (Docker Layer Cache)
 COPY package*.json tsconfig.json ./
 
-# Cài đặt toàn bộ dependencies (bao gồm devDependencies cho việc build TypeScript)
+# Cài đặt đầy đủ dependencies (bao gồm devDependencies để biên dịch TypeScript)
 RUN npm ci
 
-# Sao chép toàn bộ mã nguồn
+# Sao chép mã nguồn Backend
 COPY src ./src
 
-# Biên dịch mã nguồn TypeScript sang JavaScript (thư mục dist)
+# Biên dịch TypeScript sang JavaScript (thư mục dist)
 RUN npm run build
 
 # ==============================================================================
-# Giai đoạn 2: Môi trường chạy thực tế tối ưu dung lượng (Production Runner)
+# Giai đoạn 2: Môi trường chạy thực tế tối ưu & bảo mật (Production Runner)
 # ==============================================================================
 FROM node:22-alpine AS runner
 
 WORKDIR /app
 
-# Thiết lập biến môi trường chuẩn Production
 ENV NODE_ENV=production
 
-# Sao chép tệp package
 COPY package*.json ./
 
-# Chỉ cài đặt dependencies cần thiết cho runtime (bỏ qua devDependencies để giảm nhẹ container)
-RUN npm ci --omit=dev
+# Chỉ cài đặt dependencies runtime để giữ image gọn nhẹ
+RUN npm ci --omit=dev && npm cache clean --force
 
-# Sao chép bản build đã biên dịch từ giai đoạn builder
+# Sao chép bản build từ giai đoạn builder
 COPY --from=builder /app/dist ./dist
 
-# Mở cổng 5000 cho dịch vụ Backend
+# Tạo sẵn thư mục lưu trữ tệp tải lên và phân quyền cho user non-root 'node'
+RUN mkdir -p /app/uploads/homeworks /app/uploads/avatars && chown -R node:node /app
+
+USER node
+
 EXPOSE 5000
 
-# Lệnh khởi chạy máy chủ NodeJS
-CMD ["node", "dist/server.js"]
+# Kiểm tra sức khỏe container định kỳ qua endpoint /api/health
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+  CMD node -e "fetch('http://127.0.0.1:' + (process.env.PORT || 5000) + '/api/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
 
+CMD ["node", "dist/server.js"]
