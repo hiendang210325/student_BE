@@ -34,6 +34,8 @@ export const connectDatabase = async (options: ConnectOptions = {}): Promise<typ
       console.log(`[MongoDB] Attempting to connect to ${ENV.MONGODB_URI} (Attempt ${retries + 1}/${maxRetries})...`);
       const conn = await mongoose.connect(ENV.MONGODB_URI, {
         serverSelectionTimeoutMS: 5000,
+        // Serverless tạo nhiều instance song song nên dùng pool nhỏ để không vượt giới hạn kết nối của MongoDB Atlas gói miễn phí
+        maxPoolSize: ENV.IS_SERVERLESS ? 3 : 10,
       });
       return conn;
     } catch (error) {

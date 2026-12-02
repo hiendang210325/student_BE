@@ -16,6 +16,7 @@ import { ClassRoom } from '../models/class.model.js';
 import { Student, IStudentDocument } from '../models/student.model.js';
 import { User } from '../models/user.model.js';
 import { NotificationService } from './notification.service.js';
+import { StorageService, DirectUploadedFile } from './storage.service.js';
 import { AppError } from '../utils/apiError.js';
 import {
   HOMEWORK_UPLOADS_DIR,
@@ -67,6 +68,24 @@ const detectHomeworkFileType = (filename: string): HomeworkFileType => {
   return 'IMAGE';
 };
 
+const directToAttachment = (f: DirectUploadedFile): IHomeworkAttachment => ({
+  id: crypto.randomUUID(),
+  originalName: f.originalName,
+  storedName: f.storedName,
+  url: f.url,
+  mimeType: f.mimeType,
+  sizeBytes: f.sizeBytes,
+  fileType: detectHomeworkFileType(f.originalName),
+});
+
+const directToPhoto = (f: DirectUploadedFile): ISubmissionPhoto => ({
+  id: crypto.randomUUID(),
+  originalName: f.originalName,
+  storedName: f.storedName,
+  url: f.url,
+  sizeBytes: f.sizeBytes,
+});
+
 const parseStringArrayField = (raw: unknown): string[] => {
   if (!raw) return [];
   if (Array.isArray(raw)) {
@@ -117,10 +136,10 @@ export class HomeworkService {
           ]);
 
           if (!usedInHomework && !usedInSubmission) {
-            const fullPath = path.join(HOMEWORK_UPLOADS_DIR, path.basename(storedName));
-            if (fs.existsSync(fullPath)) {
-              await fs.promises.unlink(fullPath);
-            }
+            await StorageService.deleteStoredFile(
+              storedName,
+              HOMEWORK_UPLOADS_DIR
+            );
           }
         } catch {
           // Bỏ qua lỗi xóa file lẻ để không chặn luồng chính
@@ -349,11 +368,17 @@ export class HomeworkService {
       dueDate?: string;
       dueTime?: string;
       instructions?: string;
+      cloudFiles?: unknown;
     },
     files: Express.Multer.File[] | undefined,
     requestUser?: { userId: string }
   ): Promise<IHomeworkDocument[]> {
+    let directFiles: DirectUploadedFile[] = [];
     try {
+      directFiles = StorageService.parseDirectUploads(body.cloudFiles, 'homeworks');
+      if ((files || []).length + directFiles.length > 10) {
+        throw AppError.badRequest('Tổng số tệp đề bài tối đa là 10 tệp.');
+      }
       const title = String(body.title || '').trim();
       if (!title) {
         throw AppError.badRequest('Vui lòng nhập tiêu đề bài tập.');
@@ -392,18 +417,27 @@ export class HomeworkService {
         }
       }
 
-      const attachments: IHomeworkAttachment[] = (files || []).map((file) => {
-        const originalName = decodeOriginalFilename(file.originalname);
-        return {
-          id: crypto.randomUUID(),
-          originalName,
-          storedName: file.filename,
-          url: `/uploads/homeworks/${file.filename}`,
-          mimeType: file.mimetype || 'application/octet-stream',
-          sizeBytes: file.size || 0,
-          fileType: detectHomeworkFileType(originalName),
-        };
-      });
+      const attachments: IHomeworkAttachment[] = await Promise.all(
+        (files || []).map(async (file) => {
+          const originalName = decodeOriginalFilename(file.originalname);
+          const stored = await StorageService.persistMulterFile(
+            file,
+            'homeworks',
+            originalName
+          );
+          return {
+            id: crypto.randomUUID(),
+            originalName,
+            storedName: stored.storedName,
+            url: stored.url,
+            mimeType: file.mimetype || 'application/octet-stream',
+            sizeBytes: stored.sizeBytes,
+            fileType: detectHomeworkFileType(originalName),
+          };
+        })
+      );
+
+      attachments.push(...directFiles.map(directToAttachment));
 
       // Tạo bản ghi bài tập độc lập cho từng lớp được chọn để theo dõi tiến độ nộp/chấm riêng biệt
       const createdDocs = await Promise.all(
@@ -437,6 +471,7 @@ export class HomeworkService {
       return createdDocs;
     } catch (err) {
       await this.cleanupUploadedMulterFiles(files);
+      await StorageService.cleanupDirectUploads(directFiles);
       throw err;
     }
   }
@@ -453,10 +488,13 @@ export class HomeworkService {
       dueTime?: string;
       instructions?: string;
       keptAttachmentIds?: unknown;
+      cloudFiles?: unknown;
     },
     files: Express.Multer.File[] | undefined
   ): Promise<IHomeworkDocument> {
+    let directFiles: DirectUploadedFile[] = [];
     try {
+      directFiles = StorageService.parseDirectUploads(body.cloudFiles, 'homeworks');
       if (!mongoose.Types.ObjectId.isValid(id)) {
         throw AppError.notFound('Không tìm thấy bài tập cần chỉnh sửa.');
       }
@@ -511,24 +549,35 @@ export class HomeworkService {
         .filter((att) => !keptAttachments.some((k) => k.id === att.id))
         .map((att) => att.storedName);
 
-      const newAttachments: IHomeworkAttachment[] = (files || []).map((file) => {
-        const originalName = decodeOriginalFilename(file.originalname);
-        return {
-          id: crypto.randomUUID(),
-          originalName,
-          storedName: file.filename,
-          url: `/uploads/homeworks/${file.filename}`,
-          mimeType: file.mimetype || 'application/octet-stream',
-          sizeBytes: file.size || 0,
-          fileType: detectHomeworkFileType(originalName),
-        };
-      });
-
-      if (keptAttachments.length + newAttachments.length > 10) {
+      if (keptAttachments.length + (files || []).length + directFiles.length > 10) {
         throw AppError.badRequest('Tổng số tệp đề bài tối đa là 10 tệp.');
       }
 
-      homework.attachments = [...keptAttachments, ...newAttachments];
+      const newAttachments: IHomeworkAttachment[] = await Promise.all(
+        (files || []).map(async (file) => {
+          const originalName = decodeOriginalFilename(file.originalname);
+          const stored = await StorageService.persistMulterFile(
+            file,
+            'homeworks',
+            originalName
+          );
+          return {
+            id: crypto.randomUUID(),
+            originalName,
+            storedName: stored.storedName,
+            url: stored.url,
+            mimeType: file.mimetype || 'application/octet-stream',
+            sizeBytes: stored.sizeBytes,
+            fileType: detectHomeworkFileType(originalName),
+          };
+        })
+      );
+
+      homework.attachments = [
+        ...keptAttachments,
+        ...newAttachments,
+        ...directFiles.map(directToAttachment),
+      ];
       await homework.save();
 
       // Dọn dẹp file cũ không còn dùng nữa
@@ -537,6 +586,7 @@ export class HomeworkService {
       return homework;
     } catch (err) {
       await this.cleanupUploadedMulterFiles(files);
+      await StorageService.cleanupDirectUploads(directFiles);
       throw err;
     }
   }
@@ -872,7 +922,7 @@ export class HomeworkService {
    */
   static async submitHomework(
     homeworkId: string,
-    body: { keptPhotoIds?: unknown },
+    body: { keptPhotoIds?: unknown; cloudFiles?: unknown },
     files: Express.Multer.File[] | undefined,
     requestUser?: {
       userId: string;
@@ -881,7 +931,11 @@ export class HomeworkService {
       email?: string;
     }
   ) {
+    let directFiles: DirectUploadedFile[] = [];
     try {
+      directFiles = StorageService.parseDirectUploads(body.cloudFiles, 'homeworks', {
+        imagesOnly: true,
+      });
       if (!mongoose.Types.ObjectId.isValid(homeworkId)) {
         throw AppError.notFound('Không tìm thấy bài tập cần nộp.');
       }
@@ -928,23 +982,33 @@ export class HomeworkService {
         keptPhotos = [];
       }
 
-      const newPhotos: ISubmissionPhoto[] = (files || []).map((file) => ({
-        id: crypto.randomUUID(),
-        originalName: decodeOriginalFilename(file.originalname),
-        storedName: file.filename,
-        url: `/uploads/homeworks/${file.filename}`,
-        sizeBytes: file.size || 0,
-      }));
-
-      const finalPhotos = [...keptPhotos, ...newPhotos];
-
-      if (finalPhotos.length === 0) {
+      if (keptPhotos.length + (files || []).length + directFiles.length === 0) {
         throw AppError.badRequest('Vui lòng chọn ít nhất 1 ảnh chụp bài làm trước khi bấm Nộp bài.');
       }
 
-      if (finalPhotos.length > 10) {
+      if (keptPhotos.length + (files || []).length + directFiles.length > 10) {
         throw AppError.badRequest('Chỉ được nộp tối đa 10 ảnh trang vở cho mỗi bài tập.');
       }
+
+      const newPhotos: ISubmissionPhoto[] = await Promise.all(
+        (files || []).map(async (file) => {
+          const originalName = decodeOriginalFilename(file.originalname);
+          const stored = await StorageService.persistMulterFile(
+            file,
+            'homeworks',
+            originalName
+          );
+          return {
+            id: crypto.randomUUID(),
+            originalName,
+            storedName: stored.storedName,
+            url: stored.url,
+            sizeBytes: stored.sizeBytes,
+          };
+        })
+      );
+
+      const finalPhotos = [...keptPhotos, ...newPhotos, ...directFiles.map(directToPhoto)];
 
       const removedStoredNames = oldPhotos
         .filter((p) => !keptPhotos.some((k) => k.id === p.id))
@@ -971,6 +1035,7 @@ export class HomeworkService {
       return saved.toJSON();
     } catch (err) {
       await this.cleanupUploadedMulterFiles(files);
+      await StorageService.cleanupDirectUploads(directFiles);
       throw err;
     }
   }

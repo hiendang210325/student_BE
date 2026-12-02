@@ -230,8 +230,14 @@ export class StudentService {
       if (student.email) {
         linkedUser.email = student.email.toLowerCase();
       }
-      if (student.parentPhone) {
+      if (student.address !== undefined) {
+        linkedUser.address = student.address;
+      }
+      if (student.parentPhone && !linkedUser.phoneNumber) {
         linkedUser.phoneNumber = student.parentPhone;
+      }
+      if (!linkedUser.studentProfile) {
+        linkedUser.studentProfile = student._id as any;
       }
       await linkedUser.save({ validateBeforeSave: false });
     }

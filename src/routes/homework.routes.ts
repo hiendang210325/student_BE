@@ -11,6 +11,9 @@ import { gradeSubmissionSchema } from '../validations/homework.validation.js';
 
 const router = Router();
 
+// Phục vụ xem inline PDF / tải tệp từ Cloudinary giữ nguyên tên tiếng Việt (hỗ trợ cả trình duyệt chặn cookie bên thứ 3 trong iframe)
+router.get('/cloud-file', HomeworkController.streamCloudFile);
+
 router.use(authenticate);
 
 // 1. Học sinh (hoặc Admin xem thử) lấy danh sách bài tập của mình

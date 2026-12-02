@@ -1,20 +1,33 @@
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import crypto from 'crypto';
 import multer, { FileFilterCallback } from 'multer';
 import { Request, Response, NextFunction } from 'express';
 import { AppError } from '../utils/apiError.js';
 
-export const UPLOADS_ROOT_DIR = path.resolve(process.cwd(), 'uploads');
+// Trên Vercel ổ đĩa dự án chỉ đọc, chỉ được ghi vào thư mục tạm của hệ điều hành
+const IS_SERVERLESS = Boolean(process.env.VERCEL);
+
+export const UPLOADS_ROOT_DIR = IS_SERVERLESS
+  ? path.join(os.tmpdir(), 'uploads')
+  : path.resolve(process.cwd(), 'uploads');
 export const HOMEWORK_UPLOADS_DIR = path.join(UPLOADS_ROOT_DIR, 'homeworks');
 export const AVATAR_UPLOADS_DIR = path.join(UPLOADS_ROOT_DIR, 'avatars');
 
-if (!fs.existsSync(HOMEWORK_UPLOADS_DIR)) {
-  fs.mkdirSync(HOMEWORK_UPLOADS_DIR, { recursive: true });
-}
-if (!fs.existsSync(AVATAR_UPLOADS_DIR)) {
-  fs.mkdirSync(AVATAR_UPLOADS_DIR, { recursive: true });
-}
+const ensureDirSafe = (dir: string): void => {
+  try {
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+  } catch (err) {
+    // Không để lỗi tạo thư mục làm sập cả ứng dụng khi khởi động
+    console.warn(`[Upload] Không thể tạo thư mục ${dir}:`, err);
+  }
+};
+
+ensureDirSafe(HOMEWORK_UPLOADS_DIR);
+ensureDirSafe(AVATAR_UPLOADS_DIR);
 
 /**
  * Khôi phục tên tệp tiếng Việt UTF-8 từ chuỗi latin1 mặc định của Busboy/Multer

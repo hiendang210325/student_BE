@@ -20,10 +20,13 @@ export class AuthController {
       refreshTokenMaxAgeMs: number;
     }
   ): string {
+    const sameSitePolicy = ENV.COOKIE_SAME_SITE;
+    const secureCookie = ENV.IS_PROD || sameSitePolicy === 'none';
+
     const baseCookieOptions: CookieOptions = {
       httpOnly: true,
-      secure: ENV.IS_PROD,
-      sameSite: ENV.IS_PROD ? 'strict' : 'lax',
+      secure: secureCookie,
+      sameSite: sameSitePolicy,
       path: '/',
     };
 
@@ -45,10 +48,13 @@ export class AuthController {
    * Xóa sạch các Cookie xác thực khi đăng xuất hoặc thu hồi phiên
    */
   private static clearAuthCookies(res: Response): void {
+    const sameSitePolicy = ENV.COOKIE_SAME_SITE;
+    const secureCookie = ENV.IS_PROD || sameSitePolicy === 'none';
+
     const clearOptions: CookieOptions = {
       httpOnly: true,
-      secure: ENV.IS_PROD,
-      sameSite: ENV.IS_PROD ? 'strict' : 'lax',
+      secure: secureCookie,
+      sameSite: sameSitePolicy,
       path: '/',
     };
 
@@ -56,8 +62,8 @@ export class AuthController {
     res.clearCookie('refreshToken', clearOptions);
     res.clearCookie(CSRF_COOKIE_NAME, {
       httpOnly: false,
-      secure: ENV.IS_PROD,
-      sameSite: ENV.IS_PROD ? 'strict' : 'lax',
+      secure: secureCookie,
+      sameSite: sameSitePolicy,
       path: '/',
     });
   }

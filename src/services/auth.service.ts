@@ -4,6 +4,8 @@ import bcrypt from 'bcryptjs';
 import { User, IUserDocument } from '../models/user.model.js';
 import { AVATAR_UPLOADS_DIR } from '../middlewares/upload.middleware.js';
 import { Student } from '../models/student.model.js';
+import { LeaveRequest } from '../models/leaveRequest.model.js';
+import { TuitionRecord } from '../models/tuition.model.js';
 import { RefreshToken } from '../models/refreshToken.model.js';
 import { VerificationToken } from '../models/verificationToken.model.js';
 import { AppError } from '../utils/apiError.js';
@@ -25,10 +27,24 @@ import {
 } from '../config/constants.js';
 import { ENV } from '../config/env.js';
 import { MailService } from './mail.service.js';
+import { StorageService, DirectUploadedFile } from './storage.service.js';
 
 // Hằng số băm giả định dùng để cân bằng thời gian xử lý khi tài khoản không tồn tại (Chống Timing Attack)
 const DUMMY_PASSWORD_HASH =
   '$2a$12$LQv3c1yqBWVHxkd0LHAkCOYz6TtxMQJqhN8/LewdBPj4oL8E9.K2G';
+
+export interface StudentProfileSnapshot {
+  id: string;
+  studentCode: string;
+  gender: 'Nam' | 'Nữ';
+  dateOfBirth: string;
+  parentPhone: string;
+  address: string;
+  classes: string[];
+  academicYear: string;
+  status: string;
+  gpa: number | null;
+}
 
 export interface FormattedUserResponse {
   id: string;
@@ -45,6 +61,7 @@ export interface FormattedUserResponse {
   title?: string;
   bio?: string;
   address?: string;
+  studentInfo?: StudentProfileSnapshot | null;
   lastLoginAt?: Date | null;
   createdAt?: Date;
 }
@@ -536,14 +553,71 @@ export class AuthService {
   }
 
   /**
-   * 7. LẤY THÔNG TIN NGƯỜI DÙNG ĐANG ĐĂNG NHẬP (GET /api/auth/me)
+   * Tìm hồ sơ Student liên kết với tài khoản User (nếu là vai trò Học sinh)
+   */
+  private static async findLinkedStudentForUser(user: IUserDocument) {
+    const orConds: Record<string, unknown>[] = [];
+    if (user.studentProfile) {
+      orConds.push({ _id: user.studentProfile });
+    }
+    if (user.studentCode) {
+      orConds.push({ studentCode: user.studentCode.toUpperCase() });
+    }
+    if (user.email) {
+      orConds.push({ email: user.email.toLowerCase() });
+    }
+    if (orConds.length === 0) return null;
+
+    return Student.findOne({
+      isDeleted: false,
+      $or: orConds,
+    });
+  }
+
+  private static toStudentSnapshot(stu: any): StudentProfileSnapshot | null {
+    if (!stu) return null;
+    const rawClasses =
+      Array.isArray(stu.classes) && stu.classes.length > 0
+        ? stu.classes
+        : stu.className
+        ? [stu.className]
+        : [];
+    const cleanClasses = rawClasses.filter(
+      (c: string) => c && c.trim() && c.trim() !== 'Chưa xếp lớp'
+    );
+    return {
+      id: stu._id.toString(),
+      studentCode: stu.studentCode || '',
+      gender: stu.gender === 'Nam' ? 'Nam' : 'Nữ',
+      dateOfBirth: stu.dateOfBirth || '',
+      parentPhone: stu.parentPhone || '',
+      address: stu.address || '',
+      classes: cleanClasses,
+      academicYear: stu.academicYear || '2025-2026',
+      status: stu.status || 'Đang học',
+      gpa: typeof stu.gpa === 'number' ? stu.gpa : null,
+    };
+  }
+
+  /**
+   * 7. LẤY THÔNG TIN NGƯỜNG DÙNG ĐANG ĐĂNG NHẬP (GET /api/auth/me)
    */
   static async getCurrentUser(userId: string): Promise<FormattedUserResponse> {
     const user = await User.findById(userId);
     if (!user) {
       throw AppError.notFound('Không tìm thấy thông tin tài khoản người dùng.');
     }
-    return this.formatUser(user);
+
+    const formatted = this.formatUser(user);
+    if (String(user.role).toLowerCase() !== APP_ROLES.ADMIN) {
+      const linkedStudent = await this.findLinkedStudentForUser(user);
+      if (linkedStudent) {
+        formatted.studentCode = linkedStudent.studentCode || formatted.studentCode;
+        formatted.address = formatted.address || linkedStudent.address || '';
+        formatted.studentInfo = this.toStudentSnapshot(linkedStudent);
+      }
+    }
+    return formatted;
   }
 
   /**
@@ -1076,13 +1150,18 @@ export class AuthService {
       username?: string;
       email?: string;
       phoneNumber?: string;
+      parentPhone?: string;
+      gender?: 'Nam' | 'Nữ' | string;
+      dateOfBirth?: string;
       title?: string;
       bio?: string;
       address?: string;
       removeAvatar?: string | boolean;
+      avatarCloud?: unknown;
     },
     avatarFile?: Express.Multer.File
   ): Promise<FormattedUserResponse> {
+    let directAvatars: DirectUploadedFile[] = [];
     const cleanupUploadedAvatar = async () => {
       if (avatarFile?.path && fs.existsSync(avatarFile.path)) {
         await fs.promises.unlink(avatarFile.path).catch(() => {});
@@ -1149,9 +1228,16 @@ export class AuthService {
       if (payload.phoneNumber !== undefined) {
         const cleanPhone = String(payload.phoneNumber).trim();
         if (cleanPhone && !/^[0-9+\s.-]{8,15}$/.test(cleanPhone)) {
-          throw AppError.badRequest('Số điện thoại liên hệ không hợp lệ.');
+          throw AppError.badRequest('Số điện thoại cá nhân không hợp lệ.');
         }
         user.phoneNumber = cleanPhone;
+      }
+
+      if (payload.parentPhone !== undefined) {
+        const cleanParentPhone = String(payload.parentPhone).trim();
+        if (cleanParentPhone && !/^[0-9+\s.-]{8,15}$/.test(cleanParentPhone)) {
+          throw AppError.badRequest('Số điện thoại phụ huynh không hợp lệ.');
+        }
       }
 
       if (payload.title !== undefined) {
@@ -1166,42 +1252,123 @@ export class AuthService {
         user.address = String(payload.address).trim().slice(0, 200);
       }
 
+      const isAdminAccount = String(user.role).toLowerCase() === APP_ROLES.ADMIN;
       const oldAvatarUrl = user.avatarUrl || '';
       const shouldRemoveOldAvatar =
-        payload.removeAvatar === true || payload.removeAvatar === 'true';
+        isAdminAccount &&
+        (payload.removeAvatar === true || payload.removeAvatar === 'true');
 
-      if (avatarFile) {
-        user.avatarUrl = `/uploads/avatars/${avatarFile.filename}`;
+      // Chỉ vai trò Admin (Giáo viên) mới được tải lên / thay đổi ảnh đại diện (hỗ trợ Hybrid Cloudinary + Local Disk)
+      if (isAdminAccount) {
+        directAvatars = StorageService.parseDirectUploads(payload.avatarCloud, 'avatars', {
+          imagesOnly: true,
+        });
+      }
+
+      if (!isAdminAccount && avatarFile) {
+        await cleanupUploadedAvatar();
+      } else if (isAdminAccount && directAvatars.length > 0) {
+        user.avatarUrl = directAvatars[0].url;
+      } else if (isAdminAccount && avatarFile) {
+        const storedAvatar = await StorageService.persistMulterFile(
+          avatarFile,
+          'avatars',
+          avatarFile.originalname
+        );
+        user.avatarUrl = storedAvatar.url;
       } else if (shouldRemoveOldAvatar) {
         user.avatarUrl = '';
       }
 
       await user.save();
 
-      // Dọn dẹp tệp ảnh đại diện cũ trên ổ đĩa nếu đã thay ảnh mới hoặc gỡ bỏ
-      if (
-        oldAvatarUrl &&
-        oldAvatarUrl.startsWith('/uploads/avatars/') &&
-        oldAvatarUrl !== user.avatarUrl
-      ) {
-        const oldFilename = path.basename(oldAvatarUrl);
-        const oldFullPath = path.join(AVATAR_UPLOADS_DIR, oldFilename);
-        if (fs.existsSync(oldFullPath)) {
-          await fs.promises.unlink(oldFullPath).catch(() => {});
+      // Dọn dẹp tệp ảnh đại diện cũ (trên Cloudinary hoặc ổ đĩa Local) nếu đã thay ảnh mới hoặc gỡ bỏ
+      if (oldAvatarUrl && oldAvatarUrl !== user.avatarUrl) {
+        await StorageService.deleteStoredFile(
+          oldAvatarUrl,
+          AVATAR_UPLOADS_DIR
+        );
+      }
+
+      // Nếu là tài khoản học sinh: đồng bộ 2 chiều sang hồ sơ Student (chỉ các trường cá nhân cho phép, khóa chặt lớp/GPA/mã HS)
+      let studentSnapshot: StudentProfileSnapshot | null = null;
+      if (String(user.role).toLowerCase() !== APP_ROLES.ADMIN) {
+        let linkedStudent = await this.findLinkedStudentForUser(user);
+
+        // Nếu tài khoản học sinh được tạo từ trang Tài khoản mà chưa có bản ghi Student tương ứng thì khởi tạo liên kết tự động
+        if (!linkedStudent) {
+          let codeToUse = (user.studentCode || '').trim().toUpperCase();
+          if (!codeToUse) {
+            const yearPrefix = `HS${new Date().getFullYear()}`;
+            const count = await Student.countDocuments();
+            codeToUse = `${yearPrefix}${String(count + 1).padStart(4, '0')}`;
+            const exists = await Student.findOne({ studentCode: codeToUse }).lean();
+            if (exists) {
+              codeToUse = `${yearPrefix}${Math.floor(1000 + Math.random() * 9000)}`;
+            }
+          }
+          linkedStudent = await Student.create({
+            studentCode: codeToUse,
+            fullName: user.fullName,
+            email: user.email || '',
+            gender: payload.gender === 'Nam' ? 'Nam' : 'Nữ',
+            classes: ['Chưa xếp lớp'],
+            className: 'Chưa xếp lớp',
+            parentPhone: payload.parentPhone ? String(payload.parentPhone).trim() : '',
+            dateOfBirth: payload.dateOfBirth ? String(payload.dateOfBirth).trim() : '',
+            address: user.address || '',
+          });
+        } else {
+          linkedStudent.fullName = user.fullName;
+          linkedStudent.email = user.email || '';
+          if (payload.gender === 'Nam' || payload.gender === 'Nữ') {
+            linkedStudent.gender = payload.gender;
+          }
+          if (payload.dateOfBirth !== undefined) {
+            linkedStudent.dateOfBirth = String(payload.dateOfBirth).trim().slice(0, 20);
+          }
+          if (payload.parentPhone !== undefined) {
+            linkedStudent.parentPhone = String(payload.parentPhone).trim();
+          }
+          if (payload.address !== undefined) {
+            linkedStudent.address = user.address || '';
+          }
+          await linkedStudent.save();
+
+          // Đồng bộ họ tên mới sang Đơn xin nghỉ & Phiếu học phí để Giáo viên nhìn thống nhất
+          await Promise.all([
+            LeaveRequest.updateMany(
+              { studentId: linkedStudent._id },
+              { $set: { studentName: linkedStudent.fullName } }
+            ),
+            TuitionRecord.updateMany(
+              { studentId: linkedStudent._id },
+              { $set: { studentName: linkedStudent.fullName } }
+            ),
+          ]).catch(() => {});
         }
+
+        if (
+          !user.studentProfile ||
+          user.studentProfile.toString() !== linkedStudent._id.toString() ||
+          user.studentCode !== linkedStudent.studentCode
+        ) {
+          user.studentProfile = linkedStudent._id as any;
+          user.studentCode = linkedStudent.studentCode;
+          await user.save({ validateBeforeSave: false });
+        }
+
+        studentSnapshot = this.toStudentSnapshot(linkedStudent);
       }
 
-      // Nếu là tài khoản học sinh có liên kết Student, đồng bộ ngược tên và email
-      if (user.studentProfile) {
-        await Student.findByIdAndUpdate(user.studentProfile, {
-          fullName: user.fullName,
-          email: user.email || '',
-        }).catch(() => {});
+      const formatted = this.formatUser(user);
+      if (studentSnapshot) {
+        formatted.studentInfo = studentSnapshot;
       }
-
-      return this.formatUser(user);
+      return formatted;
     } catch (err) {
       await cleanupUploadedAvatar();
+      await StorageService.cleanupDirectUploads(directAvatars);
       throw err;
     }
   }

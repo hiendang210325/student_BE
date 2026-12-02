@@ -12,10 +12,13 @@ export const CSRF_HEADER_NAME = 'x-csrf-token';
  */
 export const issueCsrfToken = (_req: Request, res: Response): string => {
   const token = generateSecureToken(24);
+  const sameSitePolicy = ENV.COOKIE_SAME_SITE;
+  const secureCookie = ENV.IS_PROD || sameSitePolicy === 'none';
+
   res.cookie(CSRF_COOKIE_NAME, token, {
     httpOnly: false, // Cho phép Javascript phía Frontend đọc được để gắn vào Header X-CSRF-Token
-    secure: ENV.IS_PROD,
-    sameSite: ENV.IS_PROD ? 'strict' : 'lax',
+    secure: secureCookie,
+    sameSite: sameSitePolicy,
     path: '/',
     maxAge: 24 * 60 * 60 * 1000,
   });

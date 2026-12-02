@@ -41,7 +41,12 @@ export const createApp = (): Application => {
       origin: (origin, callback) => {
         // Cho phép các yêu cầu không có origin (ví dụ: ứng dụng di động, lệnh curl, công cụ Postman)
         if (!origin) return callback(null, true);
-        if (ENV.CORS_ORIGIN.indexOf(origin) !== -1 || !ENV.IS_PROD) {
+        const normalizedOrigin = origin.replace(/\/+$/, '');
+        if (
+          ENV.CORS_ORIGIN.includes(normalizedOrigin) ||
+          normalizedOrigin === ENV.FRONTEND_URL ||
+          !ENV.IS_PROD
+        ) {
           return callback(null, true);
         }
         return callback(new Error(`CORS blocked for origin: ${origin}`));

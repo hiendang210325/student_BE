@@ -673,40 +673,56 @@ export class NotificationService {
   }
 
   /**
-   * Khởi chạy bộ lập lịch kiểm tra mỗi 60 giây trên Backend
+   * Một lượt kiểm tra định kỳ: gửi Nhắc lịch học / Nhắc học phí nếu đã tới giờ và chưa gửi trong ngày.
+   * Dùng chung cho bộ lập lịch 60 giây (Docker/VPS) và Vercel Cron (serverless)
+   */
+  static async runSchedulerTick(): Promise<{
+    scheduleSent: boolean;
+    tuitionSent: boolean;
+  }> {
+    const result = { scheduleSent: false, tuitionSent: false };
+    const setting = await this.getOrCreateSettings();
+    const now = new Date();
+    const todayYmd = formatLocalYMD(now);
+    const currentHm = formatLocalHM(now);
+    const dom = now.getDate();
+
+    if (
+      setting.scheduleReminderOn &&
+      currentHm >= setting.scheduleSendTime &&
+      setting.lastScheduleRunDate !== todayYmd
+    ) {
+      await this.triggerScheduleReminder(false);
+      result.scheduleSent = true;
+    }
+
+    const isTuitionDay =
+      dom === setting.tuitionMonthlyDay ||
+      (dom > setting.tuitionMonthlyDay &&
+        (dom - setting.tuitionMonthlyDay) % setting.tuitionRepeatDays === 0);
+
+    if (
+      setting.tuitionReminderOn &&
+      isTuitionDay &&
+      currentHm >= setting.tuitionSendTime &&
+      setting.lastTuitionRunDate !== todayYmd
+    ) {
+      await this.triggerTuitionReminder(false);
+      result.tuitionSent = true;
+    }
+
+    return result;
+  }
+
+  /**
+   * Khởi chạy bộ lập lịch kiểm tra mỗi 60 giây trên Backend (không dùng trên serverless — Vercel dùng Cron)
    */
   static startBackgroundScheduler(): void {
     if (schedulerTimer) return;
 
     const tick = async () => {
       try {
-        const setting = await this.getOrCreateSettings();
-        const now = new Date();
-        const todayYmd = formatLocalYMD(now);
-        const currentHm = formatLocalHM(now);
-        const dom = now.getDate();
-
-        if (
-          setting.scheduleReminderOn &&
-          currentHm >= setting.scheduleSendTime &&
-          setting.lastScheduleRunDate !== todayYmd
-        ) {
-          await this.triggerScheduleReminder(false);
-        }
-
-        const isTuitionDay =
-          dom === setting.tuitionMonthlyDay ||
-          (dom > setting.tuitionMonthlyDay &&
-            (dom - setting.tuitionMonthlyDay) % setting.tuitionRepeatDays === 0);
-
-        if (
-          setting.tuitionReminderOn &&
-          isTuitionDay &&
-          currentHm >= setting.tuitionSendTime &&
-          setting.lastTuitionRunDate !== todayYmd
-        ) {
-          await this.triggerTuitionReminder(false);
-        }
+        await this.runSchedulerTick();
       } catch (err) {
         console.error('[NotificationScheduler] Lỗi kiểm tra định kỳ:', err);
       }
