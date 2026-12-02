@@ -52,6 +52,8 @@ const attendanceSchema = new Schema<IAttendanceDocument, IAttendanceModel>(
 
 // Mỗi lớp học chỉ có duy nhất một bản ghi điểm danh cho mỗi ngày
 attendanceSchema.index({ classId: 1, date: 1 }, { unique: true });
+attendanceSchema.index({ presentStudentIds: 1, date: -1 });
+attendanceSchema.index({ date: 1 });
 
 export const Attendance = mongoose.model<IAttendanceDocument, IAttendanceModel>(
   'Attendance',

@@ -104,6 +104,7 @@ const leaveRequestSchema = new Schema<ILeaveRequestDocument, ILeaveRequestModel>
 );
 
 leaveRequestSchema.index({ studentId: 1, className: 1, leaveDate: 1 });
+leaveRequestSchema.index({ className: 1, leaveDate: 1, status: 1 });
 leaveRequestSchema.index({ status: 1, createdAt: -1 });
 
 export const LeaveRequest = mongoose.model<

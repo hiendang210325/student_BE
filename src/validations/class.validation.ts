@@ -69,3 +69,16 @@ export const saveAttendanceSchema = z.object({
     presentStudentIds: z.array(z.string()),
   }),
 });
+
+export const toggleStudentAttendanceSchema = z.object({
+  params: z.object({
+    id: z.string({ required_error: 'ID lớp học là bắt buộc' }),
+  }),
+  body: z.object({
+    studentId: z.string({ required_error: 'ID học sinh là bắt buộc' }).min(1),
+    date: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, 'Ngày điểm danh phải có định dạng YYYY-MM-DD'),
+    present: z.boolean({ required_error: 'Trạng thái điểm danh là bắt buộc' }),
+  }),
+});

@@ -11,6 +11,7 @@ import { errorHandler } from './middlewares/error.middleware.js';
 import { notFoundHandler } from './middlewares/notFound.middleware.js';
 import { globalApiRateLimiter } from './middlewares/rateLimit.middleware.js';
 import { csrfProtection } from './middlewares/csrf.middleware.js';
+import { noSqlSanitizer } from './middlewares/sanitize.middleware.js';
 
 export const createApp = (): Application => {
   const app = express();
@@ -62,22 +63,28 @@ export const createApp = (): Application => {
     })
   );
 
-  // 3. Phân tích Cookie HttpOnly, dữ liệu JSON Body & Nén Gzip
+  // 3. Phân tích Cookie HttpOnly, dữ liệu JSON Body, Nén Gzip & Chống NoSQL Injection
   app.use(cookieParser());
   app.use(compression());
   app.use(express.json({ limit: '10mb' }));
   app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+  app.use(noSqlSanitizer);
 
   // 4. Ghi nhật ký yêu cầu HTTP (Logging)
   if (ENV.NODE_ENV !== 'test') {
     app.use(morgan(ENV.IS_PROD ? 'combined' : 'dev'));
   }
 
-  // 5. Phục vụ tệp đính kèm tĩnh (Đề bài PDF/Word/Excel/Ảnh & Ảnh bài làm học sinh)
+  // 5. Phục vụ tệp đính kèm tĩnh an toàn (nosniff + khóa thực thi script + bộ nhớ đệm 7 ngày)
   const uploadsDir = path.resolve(process.cwd(), 'uploads');
   app.use(
     '/uploads',
     (req, res, next) => {
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader(
+        'Content-Security-Policy',
+        "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox"
+      );
       if (req.query.download === '1') {
         const customName =
           typeof req.query.name === 'string' && req.query.name.trim()
@@ -91,7 +98,11 @@ export const createApp = (): Application => {
       }
       next();
     },
-    express.static(uploadsDir)
+    express.static(uploadsDir, {
+      maxAge: '7d',
+      immutable: true,
+      dotfiles: 'deny',
+    })
   );
 
   // 6. Giới hạn tần suất truy cập API toàn cục & Chống tấn công CSRF

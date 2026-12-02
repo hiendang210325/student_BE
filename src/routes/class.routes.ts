@@ -8,6 +8,7 @@ import {
   updateClassSchema,
   addStudentsToClassSchema,
   saveAttendanceSchema,
+  toggleStudentAttendanceSchema,
 } from '../validations/class.validation.js';
 
 const router = Router();
@@ -15,9 +16,14 @@ const router = Router();
 // Bảo vệ các API lớp học bằng Authentication Middleware
 router.use(authenticate);
 
-// Cả Giáo viên ('admin') và Học sinh ('user') đều có thể xem danh sách & chi tiết lớp học
+// Cả Giáo viên ('admin') và Học sinh ('user') xem được danh sách lớp & điểm danh cá nhân; chi tiết danh sách học sinh trong lớp chỉ dành cho Giáo viên ('admin')
 router.get('/', authorize(APP_ROLES.ADMIN, APP_ROLES.USER), ClassController.getClasses);
-router.get('/:id', authorize(APP_ROLES.ADMIN, APP_ROLES.USER), ClassController.getClassById);
+router.get(
+  '/my-attendance',
+  authorize(APP_ROLES.ADMIN, APP_ROLES.USER),
+  ClassController.getMyAttendance
+);
+router.get('/:id', authorize(APP_ROLES.ADMIN), ClassController.getClassById);
 
 // Chỉ Giáo viên ('admin') mới được tạo mới, cập nhật, xóa lớp học và quản lý học sinh / điểm danh
 router.post(
@@ -54,6 +60,12 @@ router.put(
   authorize(APP_ROLES.ADMIN),
   validateRequest(saveAttendanceSchema),
   ClassController.saveAttendance
+);
+router.patch(
+  '/:id/attendance/student',
+  authorize(APP_ROLES.ADMIN),
+  validateRequest(toggleStudentAttendanceSchema),
+  ClassController.toggleSingleStudentAttendance
 );
 
 export const classRoutes = router;

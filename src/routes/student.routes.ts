@@ -25,6 +25,13 @@ router.get(
   StudentController.getStudents
 );
 
+// Lấy toàn bộ lịch sử điểm danh của một học sinh theo ID hoặc mã học sinh
+router.get(
+  '/:id/attendance',
+  authorize(APP_ROLES.ADMIN, APP_ROLES.USER),
+  StudentController.getStudentAttendance
+);
+
 // Lấy chi tiết thông tin một học sinh theo mã ID hoặc mã học sinh (Cho phép cả Admin và Học sinh)
 router.get(
   '/:id',

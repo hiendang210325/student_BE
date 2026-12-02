@@ -106,11 +106,11 @@ export const otpRateLimiter = createRateLimiter({
 });
 
 /**
- * Giới hạn tần suất chung cho toàn bộ API (Tối đa 300 yêu cầu / 15 phút trên mỗi IP)
+ * Giới hạn tần suất chung cho toàn bộ API (Tối đa 1.200 yêu cầu / 15 phút trên mỗi IP — phù hợp môi trường lớp học dùng chung mạng Wifi)
  */
 export const globalApiRateLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000,
-  maxRequests: 300,
+  maxRequests: 1200,
   keyPrefix: 'api_global',
   message: 'Hệ thống nhận thấy lưu lượng truy cập bất thường từ địa chỉ IP của bạn. Vui lòng thử lại sau.',
 });

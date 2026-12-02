@@ -111,6 +111,21 @@ export class ClassController {
   }
 
   /**
+   * GET /api/classes/my-attendance?month=YYYY-MM&className=...
+   * Học sinh xem tổng hợp chuyên cần, lịch tháng và chi tiết từng buổi học của mình
+   */
+  static async getMyAttendance(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const month = typeof req.query.month === 'string' ? req.query.month : undefined;
+      const className = typeof req.query.className === 'string' ? req.query.className : undefined;
+      const result = await ClassService.getMyAttendance(req.user, { month, className });
+      ApiResponseBuilder.success(res, result, 'Lấy dữ liệu điểm danh của học sinh thành công');
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
    * GET /api/classes/:id/attendance?date=YYYY-MM-DD
    * Lấy trạng thái điểm danh theo ngày của lớp học
    */
@@ -134,6 +149,35 @@ export class ClassController {
       const { date, presentStudentIds } = req.body;
       const result = await ClassService.saveAttendance(req.params.id, date, presentStudentIds);
       ApiResponseBuilder.success(res, result, 'Lưu điểm danh thành công');
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * PATCH /api/classes/:id/attendance/student
+   * Giáo viên đổi nhanh trạng thái Có mặt / Bỏ điểm danh của 1 học sinh trên 1 ngày cụ thể
+   */
+  static async toggleSingleStudentAttendance(
+    req: Request,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> {
+    try {
+      const { studentId, date, present } = req.body;
+      const result = await ClassService.toggleSingleStudentAttendance(
+        req.params.id,
+        studentId,
+        date,
+        Boolean(present)
+      );
+      ApiResponseBuilder.success(
+        res,
+        result,
+        result.present
+          ? `Đã đánh dấu Có mặt cho ${result.studentName} ngày ${date}`
+          : `Đã bỏ điểm danh Có mặt của ${result.studentName} ngày ${date}`
+      );
     } catch (error) {
       next(error);
     }

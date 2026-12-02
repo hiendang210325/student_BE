@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { StudentService } from '../services/student.service.js';
+import { ClassService } from '../services/class.service.js';
 import { ApiResponseBuilder } from '../utils/apiResponse.js';
 import { APP_ROLES } from '../config/constants.js';
 import { AppError } from '../utils/apiError.js';
@@ -53,6 +54,42 @@ export class StudentController {
       }
 
       ApiResponseBuilder.success(res, student, 'Lấy thông tin học sinh thành công');
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * GET /api/students/:id/attendance?month=all|YYYY-MM&className=...
+   * Lấy toàn bộ lịch sử các ngày đi học / điểm danh của một học sinh
+   */
+  static async getStudentAttendance(
+    req: Request,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> {
+    try {
+      const student = await StudentService.getStudentById(req.params.id);
+
+      if (req.user?.role === APP_ROLES.USER) {
+        const isOwnProfile =
+          (req.user.studentCode &&
+            student.studentCode.toUpperCase() === req.user.studentCode.toUpperCase()) ||
+          (req.user.email && student.email.toLowerCase() === req.user.email.toLowerCase());
+
+        if (!isOwnProfile) {
+          throw AppError.forbidden('Bạn chỉ có quyền xem lịch sử điểm danh của chính mình.');
+        }
+      }
+
+      const month = typeof req.query.month === 'string' ? req.query.month : 'all';
+      const className = typeof req.query.className === 'string' ? req.query.className : 'all';
+      const data = await ClassService.buildStudentAttendanceData(student, {
+        month,
+        className,
+      });
+
+      ApiResponseBuilder.success(res, data, 'Lấy lịch sử điểm danh học sinh thành công');
     } catch (error) {
       next(error);
     }

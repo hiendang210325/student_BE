@@ -110,6 +110,7 @@ const submissionSchema = new Schema<ISubmissionDocument, ISubmissionModel>(
 );
 
 submissionSchema.index({ homeworkId: 1, studentId: 1 }, { unique: true });
+submissionSchema.index({ studentId: 1, status: 1, gradedAt: -1 });
 
 export const Submission = mongoose.model<ISubmissionDocument, ISubmissionModel>(
   'Submission',
