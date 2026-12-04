@@ -258,10 +258,18 @@ export class HomeworkService {
       filter.className = query.className.trim();
     }
 
-    const [totalFiltered, totalAllHomeworks] = await Promise.all([
-      Homework.countDocuments(filter),
-      Homework.countDocuments({}),
+    // Dùng cùng tên lớp đã lưu trên bài tập để thống nhất với bộ lọc.
+    const classTotals = await Homework.aggregate<{ _id: string; total: number }>([
+      { $group: { _id: '$className', total: { $sum: 1 } } },
     ]);
+    const homeworkCountsByClass = Object.fromEntries(
+      classTotals.map(({ _id, total }) => [_id, total])
+    );
+    const totalAllHomeworks = classTotals.reduce((sum, { total }) => sum + total, 0);
+    const totalFiltered =
+      typeof filter.className === 'string'
+        ? classTotals.find(({ _id }) => _id === filter.className)?.total ?? 0
+        : totalAllHomeworks;
 
     const totalPages = Math.max(1, Math.ceil(totalFiltered / limit));
     const safePage = Math.min(rawPage, totalPages);
@@ -348,6 +356,7 @@ export class HomeworkService {
     return {
       items,
       totalAllHomeworks,
+      homeworkCountsByClass,
       pagination: {
         total: totalFiltered,
         page: safePage,
