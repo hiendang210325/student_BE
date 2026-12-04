@@ -423,26 +423,28 @@ export class AuthService {
 
     const newTokenHash = hashToken(newRefreshData.token);
 
-    // Đánh dấu Refresh Token cũ đã được xoay vòng
-    storedSession.isRevoked = true;
-    storedSession.revokedAt = new Date();
-    storedSession.revokedReason = 'ROTATED';
-    storedSession.replacedByTokenHash = newTokenHash;
-    await storedSession.save();
-
     const deviceInfo = userAgent ? parseUserAgent(userAgent) : storedSession.deviceInfo;
-    const newSessionDoc = await RefreshToken.create({
-      user: user._id,
-      tokenHash: newTokenHash,
-      familyId: storedSession.familyId,
-      deviceInfo,
-      userAgent: userAgent || storedSession.userAgent,
-      ipAddress: ipAddress || storedSession.ipAddress,
-      rememberMe: storedSession.rememberMe,
-      expiresAt: newRefreshData.expiresAt,
-      lastUsedAt: new Date(),
-      isRevoked: false,
-    });
+    // Giữ nguyên sessionId và không cho refresh khôi phục phiên vừa bị thu hồi.
+    const newSessionDoc = await RefreshToken.findOneAndUpdate(
+      {
+        _id: storedSession._id,
+        tokenHash: incomingTokenHash,
+        isRevoked: false,
+        expiresAt: { $gt: new Date() },
+      },
+      {
+        tokenHash: newTokenHash,
+        deviceInfo,
+        userAgent: userAgent || storedSession.userAgent,
+        ipAddress: ipAddress || storedSession.ipAddress,
+        expiresAt: newRefreshData.expiresAt,
+        lastUsedAt: new Date(),
+      },
+      { new: true }
+    );
+    if (!newSessionDoc) {
+      throw AppError.unauthorized('Phiên đăng nhập đã thay đổi. Vui lòng đăng nhập lại.', 'SESSION_INACTIVE');
+    }
 
     const normalizedRole =
       String(user.role).toLowerCase() === APP_ROLES.ADMIN

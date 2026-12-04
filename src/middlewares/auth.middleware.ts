@@ -2,6 +2,8 @@ import { Request, Response, NextFunction } from 'express';
 import { verifyAccessToken, JwtUserPayload } from '../utils/jwt.js';
 import { AppError } from '../utils/apiError.js';
 import { User } from '../models/user.model.js';
+import { RefreshToken } from '../models/refreshToken.model.js';
+import { isObjectIdOrHexString } from 'mongoose';
 import { ACCOUNT_STATUS, AppRole } from '../config/constants.js';
 
 // Mở rộng giao diện Request của Express để lưu trữ thông tin người dùng đã xác thực
@@ -100,6 +102,20 @@ export const authenticate = async (
           'Mật khẩu đã được thay đổi gần đây. Vui lòng đăng nhập lại.',
           'PASSWORD_CHANGED'
         )
+      );
+    }
+
+    const activeSession =
+      isObjectIdOrHexString(decoded.sessionId) &&
+      await RefreshToken.exists({
+        _id: decoded.sessionId,
+        user: existingUser._id,
+        isRevoked: false,
+        expiresAt: { $gt: new Date() },
+      });
+    if (!activeSession) {
+      return next(
+        AppError.unauthorized('Phiên đăng nhập đã kết thúc.', 'SESSION_INACTIVE')
       );
     }
 
